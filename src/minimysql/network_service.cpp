@@ -28,7 +28,6 @@
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <regex>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -39,6 +38,7 @@
 #include <vector>
 
 #include <boost/lexical_cast.hpp>
+#include <boost/regex.hpp>
 
 #include <boost/asio/awaitable.hpp>
 // Include What You Use pragma is needed here because the 'co_spawn()'
@@ -790,9 +790,9 @@ network_service::session(session_frame_stream stream) {
     // loop below). The handler additionally receives the match so it can read
     // any captured parameters.
     using regex_query_handler_type = std::function<network_buffer_container(
-        connection_context & context, const std::smatch &match)>;
+        connection_context & context, const boost::smatch &match)>;
     using regex_query_container =
-        std::vector<std::pair<std::regex, regex_query_handler_type>>;
+        std::vector<std::pair<boost::regex, regex_query_handler_type>>;
 
     bool session_source_binlog_checksum{false};
     // Heartbeat period requested by the replica via
@@ -831,7 +831,7 @@ network_service::session(session_frame_stream stream) {
     // because PBS does not yet implement the feature that would consume its
     // payload; see the per-pattern notes in 'handshake_query_patterns.hpp'.
     const auto noop_ok_handler = [](connection_context &ctx,
-                                    const std::smatch & /*match*/) {
+                                    const boost::smatch & /*match*/) {
       network_buffer_container resultset;
       resultset.emplace_back(ctx.generate_encoded_ok());
       return resultset;
@@ -844,8 +844,8 @@ network_service::session(session_frame_stream stream) {
     // heartbeats) rather than rejected, so a misbehaving replica cannot break
     // the handshake.
     const auto set_heartbeat_period_query_handler =
-        [&session_heartbeat_period,
-         logger = logger_](connection_context &ctx, const std::smatch &match) {
+        [&session_heartbeat_period, logger = logger_](
+            connection_context &ctx, const boost::smatch &match) {
           const std::string captured_period{match[1].str()};
           const char *const period_bg{std::data(captured_period)};
           const char *const period_en{
@@ -1015,16 +1015,19 @@ network_service::session(session_frame_stream stream) {
         // stalled source without waiting for connection.read_timeout. The
         // captured period is recorded on the session and consumed by the idle
         // binlog dump loop.
-        {std::regex{std::string{heartbeat_period_query_pattern},
-                    std::regex::icase},
+        {boost::regex{std::string{heartbeat_period_query_pattern},
+                      boost::regex::icase},
          set_heartbeat_period_query_handler},
         // The statements below are accepted and discarded (see
         // noop_ok_handler).
-        {std::regex{std::string{set_names_query_pattern}, std::regex::icase},
+        {boost::regex{std::string{set_names_query_pattern},
+                      boost::regex::icase},
          noop_ok_handler},
-        {std::regex{std::string{slave_uuid_query_pattern}, std::regex::icase},
+        {boost::regex{std::string{slave_uuid_query_pattern},
+                      boost::regex::icase},
          noop_ok_handler},
-        {std::regex{std::string{replica_uuid_query_pattern}, std::regex::icase},
+        {boost::regex{std::string{replica_uuid_query_pattern},
+                      boost::regex::icase},
          noop_ok_handler},
     };
 
@@ -1032,22 +1035,38 @@ network_service::session(session_frame_stream stream) {
     // exact-match container first and then the regular-expression container.
     // Returns an empty optional when neither recognizes the statement (the
     // caller then replies with a syntax error).
-    const auto select_query_resultset =
-        [&known_queries, &known_regex_queries](connection_context &ctx)
+    const auto select_query_resultset = [&known_queries, &known_regex_queries,
+                                         logger =
+                                             logger_](connection_context &ctx)
         -> std::optional<network_buffer_container> {
       const std::string &statement{ctx.get_client_statement()};
       if (const auto exact_match_it{known_queries.find(statement)};
           exact_match_it != std::end(known_queries)) {
         return exact_match_it->second(ctx);
       }
-      std::smatch regex_match{};
-      if (const auto regex_match_it{std::ranges::find_if(
-              known_regex_queries,
-              [&statement, &regex_match](const auto &entry) {
-                return std::regex_search(statement, regex_match, entry.first);
-              })};
-          regex_match_it != std::end(known_regex_queries)) {
-        return regex_match_it->second(ctx, regex_match);
+      // Boost.Regex matches without recursing on the native call stack - its
+      // backtracking state lives on a heap-allocated stack - so even a
+      // statement as long as the protocol allows cannot overflow the stack the
+      // way the standard-library engine does. Should the input still be complex
+      // enough to exceed Boost's internal limits the matcher throws
+      // 'boost::regex_error' instead of crashing; that is treated as "not a
+      // handshake statement" so a misbehaving client cannot take the listener
+      // down.
+      boost::smatch regex_match{};
+      try {
+        if (const auto regex_match_it{std::ranges::find_if(
+                known_regex_queries,
+                [&statement, &regex_match](const auto &entry) {
+                  return boost::regex_search(statement, regex_match,
+                                             entry.first);
+                })};
+            regex_match_it != std::end(known_regex_queries)) {
+          return regex_match_it->second(ctx, regex_match);
+        }
+      } catch (const boost::regex_error &error) {
+        logger->log_format(binsrv::log_severity::warning,
+                           "net    : handshake query matching aborted: {}",
+                           error.what());
       }
       return std::nullopt;
     };

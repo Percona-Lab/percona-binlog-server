@@ -20,13 +20,17 @@
 
 namespace minimysql {
 
-// Regular expressions (ECMAScript grammar, intended to be compiled
-// case-insensitively) that recognize the SQL statements a replica sends during
-// the replication handshake which cannot be matched against a fixed literal -
-// either because they carry a value that varies between invocations (and that
-// we need to capture) or because the replica sends them with a trailing
-// argument we do not care about. Statements with a fixed text are matched
-// exactly instead and are not listed here.
+// Regular expressions (compiled case-insensitively with Boost.Regex, whose
+// default Perl grammar accepts the constructs used below) that recognize the
+// SQL statements a replica sends during the replication handshake which cannot
+// be matched against a fixed literal - either because they carry a value that
+// varies between invocations (and that we need to capture) or because the
+// replica sends them with a trailing argument we do not care about. Statements
+// with a fixed text are matched exactly instead and are not listed here.
+//
+// Each expression tolerates leading whitespace before the 'SET' keyword, the
+// way a SQL lexer would, even though the statements a real replica sends never
+// carry any.
 
 // Recognizes the replica's request to configure the replication heartbeat
 // period and captures the period, a decimal count of nanoseconds, in capture
@@ -43,14 +47,15 @@ namespace minimysql {
 // the replica does not want heartbeats. Both assignments always carry the same
 // value, so matching the first one is sufficient.
 inline constexpr std::string_view heartbeat_period_query_pattern{
-    R"(^SET\s+@(?:master|source)_heartbeat_period\s*=\s*([0-9]+))"};
+    R"(^\s*SET\s+@(?:master|source)_heartbeat_period\s*=\s*([0-9]+))"};
 
 // Recognizes 'SET NAMES <charset>[ COLLATE <collation>]', sent by
 // libmysqlclient when the replica opens the connection to initialize the
 // session charset. PBS only speaks the binary binlog event stream, so the
 // session charset has no observable effect and the statement is accepted as a
 // no-op.
-inline constexpr std::string_view set_names_query_pattern{R"(^SET\s+NAMES\b)"};
+inline constexpr std::string_view set_names_query_pattern{
+    R"(^\s*SET\s+NAMES\b)"};
 
 // Recognizes 'SET @slave_uuid = <uuid>', by which the replica tells the source
 // its own uuid for anti-loop reporting and for the SHOW REPLICAS view. PBS
@@ -59,12 +64,12 @@ inline constexpr std::string_view set_names_query_pattern{R"(^SET\s+NAMES\b)"};
 // uuid for duplicate-replica detection), capture and store the value instead
 // of discarding it.
 inline constexpr std::string_view slave_uuid_query_pattern{
-    R"(^SET\s+@slave_uuid\b)"};
+    R"(^\s*SET\s+@slave_uuid\b)"};
 
 // Recognizes the modern spelling 'SET @replica_uuid = <uuid>'. Same meaning
 // and same no-op handling as 'slave_uuid_query_pattern'.
 inline constexpr std::string_view replica_uuid_query_pattern{
-    R"(^SET\s+@replica_uuid\b)"};
+    R"(^\s*SET\s+@replica_uuid\b)"};
 
 } // namespace minimysql
 
