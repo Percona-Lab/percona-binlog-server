@@ -15,3 +15,5 @@ Checks: "
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*'
 ExcludeHeaderFilterRegex: 'mysqlrouter/.*'
+CheckOptions:
+  misc-include-cleaner.IgnoreHeaders: 'boost/regex.*'

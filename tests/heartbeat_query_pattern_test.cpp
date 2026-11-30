@@ -62,6 +62,12 @@ namespace {
 
 } // namespace
 
+// Boost.Regex computes its default match flags with an out-of-range enum cast
+// inside its own headers; the static analyzer attributes that cast to the test
+// cases that exercise the matcher. The cast is Boost's, not ours, so the check
+// is suppressed across the matching test cases below.
+// NOLINTBEGIN(clang-analyzer-optin.core.EnumCastOutOfRange)
+
 // The statement a replica actually sends assigns the same nanosecond value to
 // both the legacy and the modern user variable in a single statement, with the
 // legacy name first. We must capture the period from it.
@@ -207,3 +213,4 @@ BOOST_AUTO_TEST_CASE(MaxLengthWhitespaceRunIsRejectedWithoutOverflow) {
   BOOST_CHECK(pattern_rejected(minimysql::slave_uuid_query_pattern));
   BOOST_CHECK(pattern_rejected(minimysql::replica_uuid_query_pattern));
 }
+// NOLINTEND(clang-analyzer-optin.core.EnumCastOutOfRange)
