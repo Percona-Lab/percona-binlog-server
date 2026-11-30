@@ -1039,6 +1039,10 @@ network_service::session(session_frame_stream stream) {
                                          logger =
                                              logger_](connection_context &ctx)
         -> std::optional<network_buffer_container> {
+      // Boost.Regex computes its default match flags with an out-of-range enum
+      // cast inside its own headers; the static analyzer attributes that cast
+      // to this matcher. The cast is Boost's, not ours.
+      // NOLINTBEGIN(clang-analyzer-optin.core.EnumCastOutOfRange)
       const std::string &statement{ctx.get_client_statement()};
       if (const auto exact_match_it{known_queries.find(statement)};
           exact_match_it != std::end(known_queries)) {
@@ -1069,6 +1073,7 @@ network_service::session(session_frame_stream stream) {
                            error.what());
       }
       return std::nullopt;
+      // NOLINTEND(clang-analyzer-optin.core.EnumCastOutOfRange)
     };
 
     // starting command loop
