@@ -13,7 +13,7 @@
 // along with this program; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA
 
-#include <regex>
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -26,6 +26,8 @@
 
 #include <boost/test/tools/old/interface.hpp>
 
+#include <boost/regex.hpp>
+
 #include "minimysql/handshake_query_patterns.hpp"
 
 namespace {
@@ -33,17 +35,17 @@ namespace {
 // Builds the heartbeat-period matcher exactly as the handshake command loop
 // does, so this test exercises the regular expression that is used in
 // production.
-[[nodiscard]] std::regex make_heartbeat_period_regex() {
-  return std::regex{std::string{minimysql::heartbeat_period_query_pattern},
-                    std::regex::icase};
+[[nodiscard]] boost::regex make_heartbeat_period_regex() {
+  return boost::regex{std::string{minimysql::heartbeat_period_query_pattern},
+                      boost::regex::icase};
 }
 
 // Returns the captured nanosecond count, or an empty string when the statement
 // is not recognized as a heartbeat-period request.
 [[nodiscard]] std::string match_heartbeat_period(const std::string &statement) {
-  const std::regex heartbeat_period_regex{make_heartbeat_period_regex()};
-  std::smatch match;
-  if (!std::regex_search(statement, match, heartbeat_period_regex)) {
+  const boost::regex heartbeat_period_regex{make_heartbeat_period_regex()};
+  boost::smatch match;
+  if (!boost::regex_search(statement, match, heartbeat_period_regex)) {
     return {};
   }
   return match[1].str();
@@ -53,9 +55,9 @@ namespace {
 // the handshake command loop compiles every handshake pattern.
 [[nodiscard]] bool matches(std::string_view pattern,
                            const std::string &statement) {
-  const std::regex query_regex{std::string{pattern}, std::regex::icase};
-  std::smatch match;
-  return std::regex_search(statement, match, query_regex);
+  const boost::regex query_regex{std::string{pattern}, boost::regex::icase};
+  boost::smatch match;
+  return boost::regex_search(statement, match, query_regex);
 }
 
 } // namespace
@@ -105,6 +107,20 @@ BOOST_AUTO_TEST_CASE(CaseInsensitiveAndSpacingTolerant) {
                     "42");
 }
 
+// Leading whitespace before the 'SET' keyword is tolerated, matching the way a
+// SQL lexer ignores it. Real replicas never send it, but an expression that
+// behaves like the server's parser is more robust.
+BOOST_AUTO_TEST_CASE(LeadingWhitespaceIsTolerated) {
+  BOOST_CHECK_EQUAL(
+      match_heartbeat_period("  \t SET @master_heartbeat_period = 123"), "123");
+  BOOST_CHECK(
+      matches(minimysql::set_names_query_pattern, "  SET NAMES utf8mb4"));
+  BOOST_CHECK(matches(minimysql::slave_uuid_query_pattern,
+                      "\t SET @slave_uuid = '5f0e...'"));
+  BOOST_CHECK(matches(minimysql::replica_uuid_query_pattern,
+                      " SET @replica_uuid = '5f0e...'"));
+}
+
 // Unrelated handshake statements that merely mention similarly named variables
 // must not be mistaken for a heartbeat-period request.
 BOOST_AUTO_TEST_CASE(ChecksumStatementsDoNotMatch) {
@@ -143,4 +159,51 @@ BOOST_AUTO_TEST_CASE(ReplicaUuidVariantsAreRecognized) {
                        "SET @replica_uuid = '5f0e...'"));
   BOOST_CHECK(!matches(minimysql::replica_uuid_query_pattern,
                        "SET @slave_uuid = '5f0e...'"));
+}
+
+// A very long run of digits after the heartbeat-period assignment must be
+// captured whole without exhausting the stack.
+BOOST_AUTO_TEST_CASE(LongDigitRunIsCapturedWithoutOverflow) {
+  static constexpr std::size_t digit_count{100000U};
+  const std::string statement{"SET @master_heartbeat_period=" +
+                              std::string(digit_count, '9')};
+  BOOST_CHECK_EQUAL(match_heartbeat_period(statement).size(), digit_count);
+}
+
+// The listener receives a COM_QUERY statement in a single packet whose payload
+// length is carried in a three-byte field, so the largest statement a client
+// can send is just under 16 MiB. A statement of the 'SET' keyword followed by
+// a whitespace run filling that limit - the exact shape reported to crash the
+// standard-library engine - must still be matched in bounded stack space and
+// rejected, rather than overflow the stack. The listener turns a complexity
+// error from the engine into an unrecognized statement, so this test treats a
+// thrown 'boost::regex_error' the same way: what it guards is that matching
+// returns at all instead of aborting the process.
+BOOST_AUTO_TEST_CASE(MaxLengthWhitespaceRunIsRejectedWithoutOverflow) {
+  // (1 << 24) - 1 is the maximum single-packet payload; one byte of it is the
+  // COM_QUERY command, leaving the rest for the statement text.
+  static constexpr std::size_t max_statement_size{(1U << 24U) - 2U};
+  const std::string statement{"SET " +
+                              std::string(max_statement_size - 4U, ' ')};
+  BOOST_REQUIRE_EQUAL(statement.size(), max_statement_size);
+
+  const auto heartbeat_rejected = [&statement]() {
+    try {
+      return match_heartbeat_period(statement).empty();
+    } catch (const boost::regex_error &) {
+      return true;
+    }
+  };
+  const auto pattern_rejected = [&statement](std::string_view pattern) {
+    try {
+      return !matches(pattern, statement);
+    } catch (const boost::regex_error &) {
+      return true;
+    }
+  };
+
+  BOOST_CHECK(heartbeat_rejected());
+  BOOST_CHECK(pattern_rejected(minimysql::set_names_query_pattern));
+  BOOST_CHECK(pattern_rejected(minimysql::slave_uuid_query_pattern));
+  BOOST_CHECK(pattern_rejected(minimysql::replica_uuid_query_pattern));
 }

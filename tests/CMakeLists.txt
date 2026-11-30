@@ -13,7 +13,7 @@
 # along with this program; if not, write to the Free Software
 # Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA
 
-find_package(Boost REQUIRED COMPONENTS unit_test_framework)
+find_package(Boost REQUIRED COMPONENTS unit_test_framework regex)
 
 add_executable(byte_span_encoding_test byte_span_encoding_test.cpp)
 target_include_directories(byte_span_encoding_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
@@ -168,6 +168,7 @@ target_link_libraries(heartbeat_query_pattern_test
   PRIVATE
     binlog_server_compiler_flags
     Boost::unit_test_framework
+    Boost::regex
 )
 set_target_properties(heartbeat_query_pattern_test PROPERTIES
   CXX_STANDARD_REQUIRED YES

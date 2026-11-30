@@ -74,7 +74,7 @@ if(WITH_ASAN)
   target_link_options(binlog_server_compiler_flags INTERFACE "-fsanitize=address")
 endif()
 
-find_package(Boost 1.90.0 EXACT REQUIRED COMPONENTS url json asio)
+find_package(Boost 1.90.0 EXACT REQUIRED COMPONENTS url json asio regex)
 
 find_package(MySQL REQUIRED)
 
@@ -780,7 +780,7 @@ target_link_libraries(binlog_server
     binsrv::lib_events
     binsrv::lib_models
     binsrv::lib_opensslpp
-    Boost::headers Boost::json Boost::url Boost::asio
+    Boost::headers Boost::json Boost::url Boost::asio Boost::regex
     aws-cpp-sdk-s3-crt
     OpenSSL::Crypto OpenSSL::SSL
 )
