@@ -857,10 +857,17 @@ network_service::session(session_frame_stream stream) {
             period_count = 0;
           }
           session_heartbeat_period = std::chrono::nanoseconds{period_count};
+          // Treat any period below 1 ms as disabled.
+          constexpr std::chrono::nanoseconds min_heartbeat_period{
+              std::chrono::milliseconds{1}};
+          session_heartbeat_period =
+              session_heartbeat_period < min_heartbeat_period
+                  ? std::chrono::nanoseconds::zero()
+                  : session_heartbeat_period;
           logger->log_format(binsrv::log_severity::debug,
                              "net    : replica requested heartbeat period of "
-                             "{} ns",
-                             session_heartbeat_period.count());
+                             "{} ns, effective {} ns",
+                             period_count, session_heartbeat_period.count());
           network_buffer_container resultset;
           resultset.emplace_back(ctx.generate_encoded_ok());
           return resultset;
