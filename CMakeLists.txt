@@ -432,6 +432,10 @@ set(events_source_files
   src/binsrv/events/stop_post_header_impl_fwd.hpp
   src/binsrv/events/stop_post_header_impl.hpp
 
+  src/binsrv/events/transaction_dependency_translator_fwd.hpp
+  src/binsrv/events/transaction_dependency_translator.hpp
+  src/binsrv/events/transaction_dependency_translator.cpp
+
   src/binsrv/events/unknown_body_fwd.hpp
   src/binsrv/events/unknown_body.hpp
   src/binsrv/events/unknown_body.cpp

@@ -29,6 +29,7 @@
 
 #include "binsrv/events/event_view_fwd.hpp"
 #include "binsrv/events/reader_context_fwd.hpp"
+#include "binsrv/events/transaction_dependency_translator.hpp"
 
 #include "easymysql/connection_fwd.hpp"
 #include "easymysql/library_fwd.hpp"
@@ -66,6 +67,7 @@ private:
   binsrv::basic_logger_ptr logger_;
   binsrv::storage_ptr storage_{};
   easymysql::library_ptr mysql_lib_{};
+  binsrv::events::transaction_dependency_translator dependency_translator_{};
 
   [[nodiscard]] bool
   open_connection_and_switch_to_replication(easymysql::connection &connection);

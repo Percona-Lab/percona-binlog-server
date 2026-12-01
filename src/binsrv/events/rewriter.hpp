@@ -23,6 +23,7 @@
 #include "binsrv/events/common_types.hpp"
 #include "binsrv/events/event_fwd.hpp"
 #include "binsrv/events/event_view.hpp"
+#include "binsrv/events/transaction_dependency_translator_fwd.hpp"
 
 namespace binsrv::events {
 
@@ -73,14 +74,16 @@ public:
   // - for all events it adds a footer with the checksum and
   //   changes event_size in the common header if it is missing
   // - for GTID_LOG and ANONYMOUS_GTID_LOG events it updates sequence_number
-  //   and last_committed fields in the event post header
+  //   and last_committed fields in the event post header (translated to the
+  //   local logical clock by the 'dependency_translator')
   // - for GTID_TAGGED_LOG events it updates sequence_number and
-  //   last_committed fields in the event body and may change
+  //   last_committed fields in the event body (translated to the local
+  //   logical clock by the 'dependency_translator') and may change
   //   transaction_length field in the event body and event size in the
   //   common header accordingly (because of variable length encoding of
   // the event body elements)
   [[nodiscard]] static event_updatable_view
-  rewrite(seq_no_t last_local_sequence_number,
+  rewrite(transaction_dependency_translator &dependency_translator,
           const event_view &current_event_v,
           binsrv::events::event_storage &buffer, std::uint64_t offset);
 
@@ -89,21 +92,15 @@ private:
   prepare_generic_materialize_internal(const event_view &event_v,
                                        event_storage &buffer,
                                        materialization_type &mode);
-  // fixes the sequence_number and last_committed values extracted from
-  // GTID_LOG and ANONYMOUS_GTID_LOG events based on the value of the last
-  // written sequence_number in the binlog (last_local_sequence_number)
-  static void
-  fix_sequence_number_and_last_committed(seq_no_t last_local_sequence_number,
-                                         seq_no_t &remote_sequence_number,
-                                         seq_no_t &remote_last_committed);
-
   [[nodiscard]] static event_updatable_view rewrite_gtid_log_internal(
-      seq_no_t last_local_sequence_number, const event_view &current_event_v,
-      binsrv::events::event_storage &buffer, std::uint64_t offset);
+      transaction_dependency_translator &dependency_translator,
+      const event_view &current_event_v, binsrv::events::event_storage &buffer,
+      std::uint64_t offset);
 
   [[nodiscard]] static event_updatable_view rewrite_gtid_tagged_log_internal(
-      seq_no_t last_local_sequence_number, const event_view &current_event_v,
-      binsrv::events::event_storage &buffer, std::uint64_t offset);
+      transaction_dependency_translator &dependency_translator,
+      const event_view &current_event_v, binsrv::events::event_storage &buffer,
+      std::uint64_t offset);
 };
 
 template <typename ModificationFunctor>
