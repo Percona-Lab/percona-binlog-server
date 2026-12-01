@@ -16,7 +16,7 @@ user ENUM('valid', 'invalid') NOT NULL,
 password ENUM('valid', 'invalid', 'empty') NOT NULL,
 key_option ENUM('none', 'path', 'get') NOT NULL,
 plugin ENUM('matching', 'switch') NOT NULL,
-expected_result BOOLEAN NOT NULL DEFAULT FALSE
+expected_result INT UNSIGNED NOT NULL DEFAULT 0
 );
 
 *** state: all state * user * password * key_option * plugin
@@ -30,7 +30,7 @@ CROSS JOIN (SELECT 1 AS o, 'valid' AS v UNION ALL SELECT 2, 'invalid' UNION ALL 
 CROSS JOIN (SELECT 1 AS o, 'none' AS v UNION ALL SELECT 2, 'path' UNION ALL SELECT 3, 'get') AS k
 CROSS JOIN (SELECT 1 AS o, 'matching' AS v UNION ALL SELECT 2, 'switch') AS pl;
 
-*** Marking the combinations expected to succeed.
+*** Setting the expected result for each combination.
 
 *** Printing the full list of combinations.
 SELECT id, state, user, password, key_option, plugin FROM auth_combinations ORDER BY id;

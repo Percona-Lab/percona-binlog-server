@@ -111,8 +111,7 @@ private:
                             const connection_context &context);
   void handle_exception(std::string_view context);
 
-  [[nodiscard]] bool
-  check_if_in_auth_cache(const connection_context &context) const noexcept;
+  [[nodiscard]] bool is_auth_cache_populated() const noexcept;
   void add_to_auth_cache(const connection_context &context);
 
   [[nodiscard]] boost::asio::awaitable<void>

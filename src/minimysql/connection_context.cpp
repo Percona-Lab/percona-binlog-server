@@ -115,6 +115,16 @@ connection_context::connection_context(
 }
 
 [[nodiscard]] bool
+connection_context::check_client_sent_empty_password() const noexcept {
+  // just like MySQL Server, treating both an empty auth response and a
+  // single zero byte (sent by caching_sha2_password client plugin when no
+  // password is specified) as an empty password
+  const auto &data{get_client_auth_method_data()};
+  return std::empty(data) ||
+         (std::size(data) == 1UZ && data.front() == std::byte{});
+}
+
+[[nodiscard]] bool
 connection_context::check_client_fast_authentication() const {
   // TODO: use CRYPTO_memcmp for the scramble comparison
   return get_client_username() == get_server_username() &&

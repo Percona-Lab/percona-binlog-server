@@ -64,6 +64,7 @@ public:
   }
   void mark_transport_secure() noexcept { secure_transport_ = true; }
 
+  [[nodiscard]] bool check_client_sent_empty_password() const noexcept;
   [[nodiscard]] bool check_client_fast_authentication() const;
   // 'private_key' is used to decrypt the password the client sent in response
   // to the "perform full authentication" packet
