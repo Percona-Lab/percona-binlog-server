@@ -1,0 +1,121 @@
+--source ../include/have_binsrv.inc
+
+--source ../include/v80_v84_compatibility_defines.inc
+
+--source ../include/regexp_helpers.inc
+
+# This test checks how the rewrite-mode renumberer translates
+# (sequence_number, last_committed) when the binlog server continues
+# streaming from a server that has the same logical data but a
+# different binlog layout (a different commit order).
+#
+# Phase 1 source binlog: G:1, G:2, Y=G:4
+# Phase 2 source binlog: G:1, G:2, U=G:3, Y=G:4, T=G:5
+# (T updates the row inserted by U, Y touches an unrelated table)
+#
+# In phase 2 the source skips G:1, G:2 and Y (already in the storage)
+# and sends only U and T. With WRITESET dependency tracking the source
+# reports T as (last_committed=3, sequence_number=5), i.e. T must wait
+# for U but may run in parallel with Y. In the local binlog file Y
+# precedes U, so preserving the (sequence_number - last_committed)
+# distance would make T independent of U. The renumberer must translate
+# T's last_committed into the local sequence_number of U instead.
+
+--echo *** Resetting replication at the very beginning of the test.
+--disable_query_log
+eval $stmt_reset_binary_logs_and_gtids;
+--enable_query_log
+
+# identifying backend storage type ('file' or 's3')
+--source ../include/identify_storage_backend.inc
+
+# creating data directory, configuration file, etc.
+--let $binsrv_connect_timeout = 20
+--let $binsrv_read_timeout = 60
+--let $binsrv_idle_time = 10
+--let $binsrv_verify_checksum = TRUE
+--let $binsrv_replication_mode = gtid
+--let $binsrv_checkpoint_size = 1
+--let $binsrv_rewrite_file_size = 1G
+--source ../include/set_up_binsrv_environment.inc
+
+--let $uuid = 11111111-1111-1111-1111-111111111111
+
+--echo
+--echo *** Phase 1: G:1, G:2, Y=G:4 in the source binlog.
+--disable_query_log
+eval SET gtid_next = '$uuid:1';
+CREATE TABLE t1(id INT UNSIGNED NOT NULL, v INT UNSIGNED NOT NULL, PRIMARY KEY(id)) ENGINE=InnoDB;
+eval SET gtid_next = '$uuid:2';
+CREATE TABLE t2(id INT UNSIGNED NOT NULL, PRIMARY KEY(id)) ENGINE=InnoDB;
+eval SET gtid_next = '$uuid:4';
+INSERT INTO t2 VALUES(1);
+SET gtid_next = AUTOMATIC;
+--enable_query_log
+
+--echo
+--echo *** First binsrv invocation.
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+--echo
+--echo *** Phase 2: recreating the source binlog with a different
+--echo *** commit order: G:1, G:2, U=G:3, Y=G:4, T=G:5.
+--disable_query_log
+SET sql_log_bin = 0;
+DROP TABLE t1, t2;
+SET sql_log_bin = 1;
+eval $stmt_reset_binary_logs_and_gtids;
+eval SET gtid_next = '$uuid:1';
+CREATE TABLE t1(id INT UNSIGNED NOT NULL, v INT UNSIGNED NOT NULL, PRIMARY KEY(id)) ENGINE=InnoDB;
+eval SET gtid_next = '$uuid:2';
+CREATE TABLE t2(id INT UNSIGNED NOT NULL, PRIMARY KEY(id)) ENGINE=InnoDB;
+eval SET gtid_next = '$uuid:3';
+INSERT INTO t1 VALUES(1, 0);
+eval SET gtid_next = '$uuid:4';
+INSERT INTO t2 VALUES(1);
+eval SET gtid_next = '$uuid:5';
+UPDATE t1 SET v = 1 WHERE id = 1;
+SET gtid_next = AUTOMATIC;
+--enable_query_log
+
+--let $source_binlog_file = query_get_value($stmt_show_binary_log_status, File, 1)
+--let $source_datadir = `SELECT @@datadir`
+
+--let $extract_gtid_lc_and_sn = grep -o -E "last_committed=[[:digit:]]+[[:space:]]+sequence_number=[[:digit:]]+|GTID_NEXT= '$uuid_regexp:[[:digit:]]+'" | sed -E 's/[[:space:]]+/ /'
+
+--echo
+--echo *** Second binsrv invocation (receives only U and T).
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+if ($storage_backend == file)
+{
+  --let $local_binlog_path = $binsrv_storage_path/bnlg.000001
+}
+if ($storage_backend == s3)
+{
+  --let $local_binlog_path = $MYSQL_TMP_DIR/gtid_renumbering_reordered_source.bnlg.000001
+  --exec $aws_cli s3 cp s3://$aws_s3_bucket$binsrv_storage_path/bnlg.000001 $local_binlog_path > /dev/null
+}
+
+--echo
+--echo *** (last_committed, sequence_number, GTID) of the GTID events in the
+--echo *** phase 2 source binlog: G:1, G:2, U, Y, T.
+--exec $MYSQL_BINLOG --force-if-open $source_datadir/$source_binlog_file | $extract_gtid_lc_and_sn
+
+--echo
+--echo *** (last_committed, sequence_number, GTID) of the GTID events in the
+--echo *** local binlog file: G:1, G:2, Y, U, T. T must have
+--echo *** last_committed equal to the sequence_number of U.
+--exec $MYSQL_BINLOG $local_binlog_path | $extract_gtid_lc_and_sn
+
+if ($storage_backend == s3)
+{
+  --remove_file $local_binlog_path
+}
+
+--echo
+--echo *** Dropping the tables.
+DROP TABLE t1, t2;
+
+# cleaning up
+--source ../include/tear_down_binsrv_environment.inc

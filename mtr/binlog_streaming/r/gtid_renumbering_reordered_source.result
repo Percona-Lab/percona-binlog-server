@@ -1,0 +1,54 @@
+*** Resetting replication at the very beginning of the test.
+
+*** Generating a configuration file in JSON format for the Binlog
+*** Server utility.
+
+*** Determining binlog file directory from the server.
+
+*** Creating a temporary directory <BINSRV_STORAGE_PATH> for storing
+*** binlog files downloaded via the Binlog Server utility.
+
+*** Phase 1: G:1, G:2, Y=G:4 in the source binlog.
+
+*** First binsrv invocation.
+
+*** Phase 2: recreating the source binlog with a different
+*** commit order: G:1, G:2, U=G:3, Y=G:4, T=G:5.
+
+*** Second binsrv invocation (receives only U and T).
+
+*** (last_committed, sequence_number, GTID) of the GTID events in the
+*** phase 2 source binlog: G:1, G:2, U, Y, T.
+last_committed=0 sequence_number=1
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:1'
+last_committed=1 sequence_number=2
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:2'
+last_committed=2 sequence_number=3
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:3'
+last_committed=2 sequence_number=4
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:4'
+last_committed=3 sequence_number=5
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:5'
+
+*** (last_committed, sequence_number, GTID) of the GTID events in the
+*** local binlog file: G:1, G:2, Y, U, T. T must have
+*** last_committed equal to the sequence_number of U.
+last_committed=0 sequence_number=1
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:1'
+last_committed=1 sequence_number=2
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:2'
+last_committed=2 sequence_number=3
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:4'
+last_committed=3 sequence_number=4
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:3'
+last_committed=4 sequence_number=5
+GTID_NEXT= '11111111-1111-1111-1111-111111111111:5'
+
+*** Dropping the tables.
+DROP TABLE t1, t2;
+
+*** Removing the Binlog Server utility storage directory.
+
+*** Removing the Binlog Server utility log file.
+
+*** Removing the Binlog Server utility configuration file.

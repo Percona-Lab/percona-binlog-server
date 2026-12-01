@@ -83,6 +83,8 @@ public:
 
   [[nodiscard]] gtids::gtid_set get_gtids() const;
 
+  // the last sequence_number written to the current binlog file (the one
+  // persisted in the metadata if the binlog file has not been opened yet)
   [[nodiscard]] events::seq_no_t
   get_last_transaction_sequence_number() const noexcept {
     return incomplete_transaction_last_sequence_number_;

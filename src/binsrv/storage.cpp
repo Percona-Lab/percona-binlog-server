@@ -49,7 +49,10 @@ namespace binsrv {
 storage::storage(basic_logger_ptr logger, const main_config &config,
                  storage_construction_mode_type construction_mode)
     : core_{std::make_unique<storage_core>(std::move(logger), config,
-                                           construction_mode)} {
+                                           construction_mode)},
+      ready_to_flush_last_sequence_number_{core_->get_last_sequence_number()},
+      incomplete_transaction_last_sequence_number_{
+          ready_to_flush_last_sequence_number_} {
   const auto &storage_config{config.root().get<"storage">()};
 
   const auto &checkpoint_size_opt{storage_config.get<"checkpoint_size">()};

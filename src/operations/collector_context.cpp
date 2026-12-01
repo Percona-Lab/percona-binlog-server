@@ -149,6 +149,12 @@ bool collector_context::receive_binlog_events(
 
   const auto is_in_gtid_replication_mode{
       storage_->is_in_gtid_replication_mode()};
+  if (is_in_gtid_replication_mode) {
+    // the events of the incomplete transaction (if any) from the previous
+    // connection have already been discarded from the storage
+    dependency_translator_.continue_from(
+        storage_->get_last_transaction_sequence_number());
+  }
   while (!io_ctx.stopped() &&
          (fetch_result = connection.fetch_binlog_event(portion)) &&
          !portion.empty()) {
@@ -311,6 +317,17 @@ void collector_context::rewrite_and_process_binlog_event(
       code == binsrv::events::code_type::previous_gtids_log ||
       code == binsrv::events::code_type::rotate ||
       code == binsrv::events::code_type::stop) {
+    // every remote binlog file starts with an artificial ROTATE event, so the
+    // remote sequence_number / last_committed start a new epoch here; while
+    // the reader context is fresh (no events processed in this connection
+    // yet), this has already been done by 'continue_from()'
+    if (code == binsrv::events::code_type::rotate &&
+        current_common_header_v.get_flags().has_element(
+            binsrv::events::common_header_flag_type::artificial) &&
+        !context.is_fresh()) {
+      dependency_translator_.start_remote_binlog();
+    }
+
     // making sure that there will be no events without checksums in the rewrite
     // mode because when recalculating the value of 'transaction_length' field
     // in GTID events we rely on the fact that upcoming events from the same
@@ -385,6 +402,7 @@ void collector_context::rewrite_and_process_binlog_event(
     } else {
       // we are at transaction boundary and reached max binlog file size
       binlog_name = storage_->get_current_binlog_name().next();
+      dependency_translator_.start_local_binlog();
     }
 
     if (!context.is_fresh()) {
@@ -436,8 +454,10 @@ void collector_context::rewrite_and_process_binlog_event(
   // in rewrite mode we need to update next_event_position (and optional
   // checksum in the footer) in the received event data portion
   binsrv::events::event_storage buffer{};
+  assert(dependency_translator_.get_last_local_seq_no() ==
+         storage_->get_last_transaction_sequence_number());
   const auto event_copy_uv{binsrv::events::rewriter::rewrite(
-      storage_->get_last_transaction_sequence_number(), current_event_v, buffer,
+      dependency_translator_, current_event_v, buffer,
       storage_->get_current_position())};
   process_binlog_event(event_copy_uv, context);
 }

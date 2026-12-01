@@ -26,12 +26,12 @@
 #include <boost/container/small_vector.hpp> // IWYU pragma: keep
 
 #include "binsrv/events/code_type.hpp"
-#include "binsrv/events/common_types.hpp"
 #include "binsrv/events/event_fwd.hpp"
 #include "binsrv/events/event_view.hpp"
 #include "binsrv/events/gtid_log_post_header.hpp"
 #include "binsrv/events/gtid_tagged_log_body_impl.hpp"
 #include "binsrv/events/protocol_traits_fwd.hpp"
+#include "binsrv/events/transaction_dependency_translator.hpp"
 
 #include "util/byte_span_fwd.hpp"
 #include "util/exception_location_helpers.hpp"
@@ -127,16 +127,16 @@ rewriter::prepare_generic_materialize_internal(const event_view &event_v,
 }
 
 [[nodiscard]] event_updatable_view
-rewriter::rewrite(seq_no_t last_local_sequence_number,
+rewriter::rewrite(transaction_dependency_translator &dependency_translator,
                   const event_view &current_event_v,
                   binsrv::events::event_storage &buffer, std::uint64_t offset) {
   switch (current_event_v.get_common_header_view().get_type_code()) {
   case code_type::gtid_log:
   case code_type::anonymous_gtid_log:
-    return rewrite_gtid_log_internal(last_local_sequence_number,
-                                     current_event_v, buffer, offset);
+    return rewrite_gtid_log_internal(dependency_translator, current_event_v,
+                                     buffer, offset);
   case code_type::gtid_tagged_log:
-    return rewrite_gtid_tagged_log_internal(last_local_sequence_number,
+    return rewrite_gtid_tagged_log_internal(dependency_translator,
                                             current_event_v, buffer, offset);
     break;
   default:
@@ -146,44 +146,18 @@ rewriter::rewrite(seq_no_t last_local_sequence_number,
   }
 }
 
-void rewriter::fix_sequence_number_and_last_committed(
-    seq_no_t last_local_sequence_number, seq_no_t &remote_sequence_number,
-    seq_no_t &remote_last_committed) {
-  if (remote_last_committed >= remote_sequence_number) {
-    util::exception_location().raise<std::logic_error>(
-        "remote last_committed is greater than or equal to remote "
-        "sequence_number");
-  }
-  // calculating delta between the sequence_number and last_committed in
-  // remote event post header
-  auto delta{remote_sequence_number - remote_last_committed};
-  // sequence_number in the rewritten event must be set to the next number
-  // after last_local_sequence_number
-  remote_sequence_number = last_local_sequence_number + 1ULL;
-  // last_committed in the rewritten event must be set to the value which is
-  // 'delta' behind the new sequence_number, but not less than 0
-  remote_last_committed = remote_sequence_number;
-  if (remote_last_committed > delta) {
-    remote_last_committed -= delta;
-  } else {
-    // only the very first event in the binlog file (which has sequence_number
-    // equal to 1) can have last_committed equal to 0, for all the other events
-    // last_committed must be at least 1
-    remote_last_committed = (remote_sequence_number == 1ULL ? 0ULL : 1ULL);
-  }
-}
-
 [[nodiscard]] event_updatable_view rewriter::rewrite_gtid_log_internal(
-    seq_no_t last_local_sequence_number, const event_view &current_event_v,
-    binsrv::events::event_storage &buffer, std::uint64_t offset) {
+    transaction_dependency_translator &dependency_translator,
+    const event_view &current_event_v, binsrv::events::event_storage &buffer,
+    std::uint64_t offset) {
   assert(current_event_v.get_common_header_view().get_type_code() ==
              code_type::gtid_log ||
          current_event_v.get_common_header_view().get_type_code() ==
              code_type::anonymous_gtid_log);
   const auto gtid_log_fixer{
-      [offset, last_local_sequence_number](
-          materialization_type normalized_mode,
-          const event_updatable_view::write_proxy &proxy) {
+      [offset,
+       &dependency_translator](materialization_type normalized_mode,
+                               const event_updatable_view::write_proxy &proxy) {
         const auto common_header_uv{proxy.get_common_header_updatable_view()};
         const auto total_size{std::size(proxy.get_updatable_portion())};
 
@@ -203,19 +177,17 @@ void rewriter::fix_sequence_number_and_last_committed(
         // GTID_LOG and ANONYMOUS_GTID_LOG) from the event post_header data span
         gtid_log_post_header updated_gtid_log_post_header{post_header_portion};
 
-        // extracting and fixing the sequence_number and last_committed values
-        // based on the value of the last written sequence_number in the binlog
-        // (last_local_sequence_number)
-        auto remote_sequence_number{
-            updated_gtid_log_post_header.get_sequence_number()};
-        auto remote_last_committed{
-            updated_gtid_log_post_header.get_last_committed()};
-        fix_sequence_number_and_last_committed(last_local_sequence_number,
-                                               remote_sequence_number,
-                                               remote_last_committed);
-        updated_gtid_log_post_header.set_sequence_number(
-            remote_sequence_number);
-        updated_gtid_log_post_header.set_last_committed(remote_last_committed);
+        // translating the sequence_number and last_committed values into
+        // the local logical clock
+        // false positive: 'dependency_translator' is a reference and cannot be
+        // null
+
+        // NOLINTNEXTLINE(clang-analyzer-core.CallAndMessage)
+        const auto local{dependency_translator.map(
+            {.seq_no = updated_gtid_log_post_header.get_sequence_number(),
+             .dependency = updated_gtid_log_post_header.get_last_committed()})};
+        updated_gtid_log_post_header.set_sequence_number(local.seq_no);
+        updated_gtid_log_post_header.set_last_committed(local.dependency);
         // serializing the updated post header back to the event post_header
         // data span
         updated_gtid_log_post_header.encode_to(post_header_portion);
@@ -226,8 +198,9 @@ void rewriter::fix_sequence_number_and_last_committed(
 }
 
 [[nodiscard]] event_updatable_view rewriter::rewrite_gtid_tagged_log_internal(
-    seq_no_t last_local_sequence_number, const event_view &current_event_v,
-    binsrv::events::event_storage &buffer, std::uint64_t offset) {
+    transaction_dependency_translator &dependency_translator,
+    const event_view &current_event_v, binsrv::events::event_storage &buffer,
+    std::uint64_t offset) {
   assert(current_event_v.get_common_header_view().get_type_code() ==
          code_type::gtid_tagged_log);
 
@@ -250,17 +223,13 @@ void rewriter::fix_sequence_number_and_last_committed(
   const std::uint64_t transaction_tail_length{original_transaction_length -
                                               original_event_size};
 
-  // extracting and fixing the sequence_number and last_committed values
-  // based on the value of the last written sequence_number in the binlog
-  // (last_local_sequence_number)
-  auto remote_sequence_number{
-      updated_gtid_tagged_log_body.get_sequence_number()};
-  auto remote_last_committed{updated_gtid_tagged_log_body.get_last_committed()};
-  fix_sequence_number_and_last_committed(last_local_sequence_number,
-                                         remote_sequence_number,
-                                         remote_last_committed);
-  updated_gtid_tagged_log_body.set_sequence_number(remote_sequence_number);
-  updated_gtid_tagged_log_body.set_last_committed(remote_last_committed);
+  // translating the sequence_number and last_committed values into the local
+  // logical clock
+  const auto local{dependency_translator.map(
+      {.seq_no = updated_gtid_tagged_log_body.get_sequence_number(),
+       .dependency = updated_gtid_tagged_log_body.get_last_committed()})};
+  updated_gtid_tagged_log_body.set_sequence_number(local.seq_no);
+  updated_gtid_tagged_log_body.set_last_committed(local.dependency);
 
   // Because of the updated fields, which are serialized using variable-length
   // encoding, the size of the event may change. We need to recalculate the
