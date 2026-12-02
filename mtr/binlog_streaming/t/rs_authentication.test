@@ -73,6 +73,9 @@ if ($enable_ssl_in_replication_source)
 #   by the Binlog Server) or 'switch' (client starts with
 #   mysql_native_password, so the Binlog Server has to send an
 #   AuthMethodSwitch)
+# - expected_result: 0 if the client is expected to succeed, otherwise
+#   the error code the client is expected to fail with ('ERROR <N>' in its
+#   stderr)
 CREATE TABLE auth_combinations(
   id INT UNSIGNED NOT NULL PRIMARY KEY,
   state ENUM('fresh', 'authenticated') NOT NULL,
@@ -80,7 +83,7 @@ CREATE TABLE auth_combinations(
   password ENUM('valid', 'invalid', 'empty') NOT NULL,
   key_option ENUM('none', 'path', 'get') NOT NULL,
   plugin ENUM('matching', 'switch') NOT NULL,
-  expected_result BOOLEAN NOT NULL DEFAULT FALSE
+  expected_result INT UNSIGNED NOT NULL DEFAULT 0
 );
 
 --echo
@@ -98,18 +101,40 @@ INSERT INTO auth_combinations(id, state, user, password, key_option, plugin)
     CROSS JOIN (SELECT 1 AS o, 'matching' AS v UNION ALL SELECT 2, 'switch') AS pl;
 
 --echo
---echo *** Marking the combinations expected to succeed.
+--echo *** Setting the expected result for each combination.
+
+--let $expected_success = 0
+--let $expected_access_denied = convert_error(ER_ACCESS_DENIED_ERROR)
+# convert_error() accepts only server error names (starting with 'E'), so
+# client error codes have to be specified as numbers
+# CR_AUTH_PLUGIN_ERR
+--let $expected_auth_plugin_err = 2061
 
 --disable_query_log
+# by default, the Binlog Server is expected to deny access (this includes
+# empty passwords, which, just like in MySQL Server, are rejected right away
+# without requesting full authentication)
+eval UPDATE auth_combinations SET expected_result = $expected_access_denied;
+
 if (!$enable_ssl_in_replication_source)
 {
-  # fresh state (plain): full authentication is required, so the client must
-  # send the password itself, which (as the connection is not encrypted) is
-  # possible only if the client has the server's RSA public key (either via
-  # --server-public-key-path or --get-server-public-key) - the plugin does
-  # not matter as after the AuthMethodSwitch the client uses
-  # caching_sha2_password anyway
-  UPDATE auth_combinations SET expected_result = TRUE
+  # plain: if full authentication is requested, the client must send the
+  # password itself, which (as the connection is not encrypted) is possible
+  # only if the client has the server's RSA public key (either via
+  # --server-public-key-path or --get-server-public-key), otherwise the
+  # client fails
+  # in the 'authenticated' state, a failed fast authentication
+  # must fall back to full authentication (just like in MySQL Server), so
+  # that the outcome does not depend on whether the user name is the
+  # configured one
+  eval UPDATE auth_combinations SET expected_result = $expected_auth_plugin_err
+    WHERE password != 'empty' AND key_option = 'none';
+
+  # fresh state (plain): full authentication is required, so a valid user /
+  # password pair succeeds only if the client has the server's RSA public
+  # key - the plugin does not matter as after the AuthMethodSwitch the
+  # client uses caching_sha2_password anyway
+  eval UPDATE auth_combinations SET expected_result = $expected_success
     WHERE state = 'fresh' AND user = 'valid' AND password = 'valid' AND
           key_option IN ('path', 'get');
 }
@@ -117,14 +142,17 @@ if ($enable_ssl_in_replication_source)
 {
   # fresh state (SSL / TLS): the only requirement is a valid user / password
   # pair
-  UPDATE auth_combinations SET expected_result = TRUE
+  eval UPDATE auth_combinations SET expected_result = $expected_success
     WHERE state = 'fresh' AND user = 'valid' AND password = 'valid';
 }
 
 # authenticated state: the user is in the authentication cache, so the
 # scramble is verified directly (fast authentication) and no RSA public key
 # is needed - the plugin does not matter for the same reason as above
-UPDATE auth_combinations SET expected_result = TRUE
+# (if fast authentication fails, the Binlog Server falls back to full
+# authentication, so all the other combinations behave as in the 'fresh'
+# state)
+eval UPDATE auth_combinations SET expected_result = $expected_success
   WHERE state = 'authenticated' AND user = 'valid' AND password = 'valid';
 --enable_query_log
 
@@ -134,7 +162,7 @@ SELECT id, state, user, password, key_option, plugin FROM auth_combinations ORDE
 
 # a combination used to populate the authentication cache before executing
 # 'authenticated' state combinations
---let $priming_combination_id = `SELECT MIN(id) FROM auth_combinations WHERE state = 'fresh' AND expected_result`
+--let $priming_combination_id = `SELECT MIN(id) FROM auth_combinations WHERE state = 'fresh' AND expected_result = 0`
 
 --let $proc_command_line = $BINSRV pull $binsrv_config_file_path > /dev/null
 --let $listening_host = $binsrv_connection_host
@@ -149,7 +177,7 @@ SELECT id, state, user, password, key_option, plugin FROM auth_combinations ORDE
 --echo
 --echo *** 'fresh' state that is expected to fail (none of these attempts
 --echo ***  will populate the authentication cache).
---let $combinations_condition = state = 'fresh' AND NOT expected_result
+--let $combinations_condition = state = 'fresh' AND expected_result != 0
 --source ../include/rs_authentication_run_combinations.inc
 
 --echo
@@ -171,7 +199,7 @@ SELECT id, state, user, password, key_option, plugin FROM auth_combinations ORDE
 --echo *** state within its own Binlog Server run (so that each one starts
 --echo *** with an empty authentication cache).
 
---let $combinations_condition = state = 'fresh' AND expected_result
+--let $combinations_condition = state = 'fresh' AND expected_result = 0
 --let $combinations_restart_required = 1
 --source ../include/rs_authentication_run_combinations.inc
 

@@ -312,10 +312,9 @@ void network_service::handle_exception(std::string_view context) {
 // similarly to MySQL Server, the caching_sha2_password authentication cache
 // remembers the user who has successfully passed full authentication
 // and lets them use the faster scramble-based authentication afterwards
-[[nodiscard]] bool network_service::check_if_in_auth_cache(
-    const connection_context &context) const noexcept {
-  return auth_cached_.load() &&
-         context.get_client_username() == context.get_server_username();
+// (as there is only one configured user, the cache is just a flag)
+[[nodiscard]] bool network_service::is_auth_cache_populated() const noexcept {
+  return auth_cached_.load();
 }
 
 void network_service::add_to_auth_cache(const connection_context &context) {
@@ -708,26 +707,40 @@ network_service::perform_connection_packet_exchange(
     context.parse_client_auth_method_switch(data);
     print_client_auth_method_switch(remote_endpoint_str, context);
   }
-  // just like MySQL Server, if the user is found in the authentication cache,
-  // only fast authentication is attempted (a scramble mismatch results in
-  // access denied without falling back to full authentication), otherwise
-  // full authentication is requested and, if successful, the user is added
-  // to the cache
+  // just like MySQL Server, an empty password is rejected right away without
+  // requesting full authentication (as the configured password is never
+  // empty) - this is done regardless of the client user name, so that the
+  // response does not reveal whether the user name is the configured one
   bool authenticated{false};
-  if (check_if_in_auth_cache(context)) {
+  if (context.check_client_sent_empty_password()) {
     logger_->log_format(binsrv::log_severity::info,
-                        "net    : found {} in the authentication cache, "
-                        "performing fast authentication",
+                        "net    : {} did not send any password",
                         context.get_client_username());
-    authenticated = co_await perform_fast_authentication(stream, context);
   } else {
-    logger_->log_format(binsrv::log_severity::info,
-                        "net    : {} not found in the authentication cache, "
-                        "performing full authentication",
-                        context.get_client_username());
-    authenticated = co_await perform_full_authentication(stream, context);
-    if (authenticated) {
-      add_to_auth_cache(context);
+    // if the authentication cache is populated, fast authentication is
+    // attempted first; if it fails (whatever the reason - user name or
+    // scramble mismatch), full authentication is requested and, if
+    // successful, the user is added to the cache
+    // fast authentication is attempted regardless of the client user name
+    // and its failure is never reported to the client directly, so that the
+    // authentication exchange does not reveal whether the user name is the
+    // configured one (or whether the cache is populated)
+    if (is_auth_cache_populated()) {
+      authenticated = co_await perform_fast_authentication(stream, context);
+      if (authenticated) {
+        logger_->log_format(binsrv::log_severity::info,
+                            "net    : fast authentication succeeded for {}",
+                            context.get_client_username());
+      }
+    }
+    if (!authenticated) {
+      logger_->log_format(binsrv::log_severity::info,
+                          "net    : performing full authentication for {}",
+                          context.get_client_username());
+      authenticated = co_await perform_full_authentication(stream, context);
+      if (authenticated) {
+        add_to_auth_cache(context);
+      }
     }
   }
 

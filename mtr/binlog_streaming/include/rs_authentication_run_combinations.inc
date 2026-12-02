@@ -3,8 +3,10 @@
 # Executes the 'mysql' command line client against the Binlog Server Utility
 # replication source listener once for every authentication combination
 # from the 'auth_combinations' table matching the specified condition
-# (in the order of their 'id') and checks that the client's exit code
-# corresponds to the 'expected_result' of the combination.
+# (in the order of their 'id') and checks the outcome against the
+# 'expected_result' of the combination: 0 means that the client is
+# expected to succeed, a number <N> means that the client is expected to fail
+# with 'ERROR <N>' printed to its stderr.
 #
 # ==== Usage ====
 #
@@ -69,16 +71,30 @@ while ($combination_index < $combination_count)
     WHERE id = $combination_id;
   --enable_query_log
   --let $combination_options = `SELECT @combination_options`
-  --let $combination_expected_result = `SELECT expected_result FROM auth_combinations WHERE id = $combination_id`
+  --let $combination_expected_error = `SELECT expected_result FROM auth_combinations WHERE id = $combination_id`
 
-  if ($combination_expected_result)
+  if (!$combination_expected_error)
   {
     --exec $mysql_client_base $combination_options -e "$probe_query" >/dev/null 2>&1
   }
-  if (!$combination_expected_result)
+  if ($combination_expected_error)
   {
+    --let $combination_stderr_path = $MYSQLTEST_VARDIR/tmp/rs_authentication_combination_stderr.txt
     --error 1
-    --exec $mysql_client_base $combination_options -e "$probe_query" >/dev/null 2>&1
+    --exec $mysql_client_base $combination_options -e "$probe_query" >/dev/null 2>$combination_stderr_path
+
+    # the number of failing combinations differs between SSL modes, so
+    # assert_grep.inc must not echo anything into the result file
+    --let $include_silent = 1
+    --let $assert_text = the client must fail with ERROR $combination_expected_error
+    --let $assert_file = $combination_stderr_path
+    --let $assert_select = ^ERROR $combination_expected_error \(
+    --let $assert_match =
+    --let $assert_count = 1
+    --source include/assert_grep.inc
+    --let $include_silent = 0
+
+    --remove_file $combination_stderr_path
   }
 
   if ($combinations_restart_required)
