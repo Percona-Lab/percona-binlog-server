@@ -1318,8 +1318,20 @@ void network_service::initialize_optional_ssl_context() {
   // using std::make_unique here instead of 'new' to avoid clang-tidy warnings
   auto local_ssl_context{std::make_unique<boost::asio::ssl::context>(
       boost::asio::ssl::context::tls_server)};
-  const auto &ssl_config{*optional_ssl_config};
   boost::system::error_code ssl_context_ec{};
+  // like MySQL Server, never accept protocols older than TLSv1.2, regardless
+  // of the system-wide OpenSSL configuration of the host
+  local_ssl_context->set_options(boost::asio::ssl::context::no_sslv2 |
+                                     boost::asio::ssl::context::no_sslv3 |
+                                     boost::asio::ssl::context::no_tlsv1 |
+                                     boost::asio::ssl::context::no_tlsv1_1,
+                                 ssl_context_ec);
+  if (ssl_context_ec) {
+    util::exception_location().raise<boost::system::system_error>(
+        ssl_context_ec, "cannot set SSL/TLS context options");
+  }
+
+  const auto &ssl_config{*optional_ssl_config};
   local_ssl_context->use_certificate_chain_file(ssl_config.get<"cert">(),
                                                 ssl_context_ec);
   if (ssl_context_ec) {
