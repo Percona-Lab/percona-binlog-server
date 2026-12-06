@@ -25,22 +25,23 @@
 
 #include "binsrv/gtids/gtid_set_fwd.hpp"
 
+#include "util/ctime_timestamp_fwd.hpp"
 #include "util/semantic_version_fwd.hpp"
 
 namespace operations {
 
 void generate_rotate_event_ex(
     binsrv::events::event_storage &event_buffer, bool include_checksum,
-    std::uint32_t offset, bool current_timestamp, std::uint32_t server_id,
+    std::uint32_t offset, const util::ctime_timestamp &timestamp,
+    std::uint32_t server_id, bool artificial,
+    const binsrv::events::composite_binlog_name &binlog_name,
+    std::uint64_t position);
+[[nodiscard]] binsrv::events::event_view generate_rotate_event(
+    binsrv::events::event_storage &event_buffer,
+    const binsrv::events::reader_context &context, std::uint32_t offset,
+    const util::ctime_timestamp &timestamp, std::uint32_t server_id,
     bool artificial, const binsrv::events::composite_binlog_name &binlog_name,
     std::uint64_t position);
-[[nodiscard]] binsrv::events::event_view
-generate_rotate_event(binsrv::events::event_storage &event_buffer,
-                      const binsrv::events::reader_context &context,
-                      std::uint32_t offset, bool current_timestamp,
-                      std::uint32_t server_id, bool artificial,
-                      const binsrv::events::composite_binlog_name &binlog_name,
-                      std::uint64_t position);
 
 void generate_format_description_event_ex(
     binsrv::events::event_storage &event_buffer,
@@ -56,6 +57,14 @@ generate_previous_gtids_log_event(binsrv::events::event_storage &event_buffer,
                                   const binsrv::events::reader_context &context,
                                   std::uint32_t offset, std::uint32_t server_id,
                                   const binsrv::gtids::gtid_set &gtids);
+
+// Generates a STOP event at 'offset' with the specified 'timestamp' (like the
+// one MySQL server writes at the end of the current binlog file upon a clean
+// shutdown).
+void generate_stop_event_ex(binsrv::events::event_storage &event_buffer,
+                            bool include_checksum, std::uint32_t offset,
+                            const util::ctime_timestamp &timestamp,
+                            std::uint32_t server_id);
 
 // Generates a HEARTBEAT_LOG_EVENT_V2 that reports 'position' within
 // 'binlog_name'. The event has a zero timestamp and no flags (like the one a

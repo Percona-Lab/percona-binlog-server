@@ -97,6 +97,7 @@ generic_operation<mode_type::fetch>::generic_operation(
             // times (in the signal handler and here)
             try {
               operation_result = collector_ctx.receive_binlog_events(io_ctx);
+              collector_ctx.finalize();
             } catch (...) {
               operation_exception = std::current_exception();
             }

@@ -61,6 +61,12 @@ public:
   // deliberately not marked as [[nodiscard]]
   bool receive_binlog_events(const boost::asio::io_context &io_ctx);
 
+  // must be called once after the last 'receive_binlog_events()' call when
+  // the operation finishes without an exception; in rewrite mode it closes
+  // the binlog file this process has been writing to (if any) with a STOP
+  // event, like MySQL server does upon a clean shutdown
+  void finalize();
+
 private:
   easymysql::connection_replication_mode_type connection_replication_mode_;
   binsrv::main_config_ptr config_;
@@ -68,11 +74,6 @@ private:
   binsrv::storage_ptr storage_{};
   easymysql::library_ptr mysql_lib_{};
   binsrv::events::transaction_dependency_translator dependency_translator_{};
-  // in rewrite mode every process start begins a new local binlog file
-  // (unless the current one has no events in it), while reconnections within
-  // the same process continue the current one
-  bool local_binlog_started_{false};
-
   [[nodiscard]] bool
   open_connection_and_switch_to_replication(easymysql::connection &connection);
   // in rewrite mode the current binlog file can be continued after a

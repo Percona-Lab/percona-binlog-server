@@ -53,6 +53,7 @@
 #include "util/byte_range.hpp"
 #include "util/byte_span_fwd.hpp"
 #include "util/conversion_helpers.hpp"
+#include "util/ctime_timestamp.hpp"
 #include "util/dynamic_byte_buffer_fwd.hpp"
 #include "util/exception_location_helpers.hpp"
 
@@ -333,9 +334,9 @@ void sender_single_file_context::generate_artificial_rotate() {
   // offset as it will be ignored anyway
   generate_rotate_event_ex(
       generated_artificial_rotate_, construction_checksum_enabled_,
-      binsrv::events::magic_binlog_offset, false /* zero timestamp */,
-      extracted_server_id_, true /* artificial */, construction_binlog_name_,
-      construction_position_);
+      binsrv::events::magic_binlog_offset,
+      util::ctime_timestamp{} /* zero timestamp */, extracted_server_id_,
+      true /* artificial */, construction_binlog_name_, construction_position_);
 }
 
 [[nodiscard]] event_fetching_result_type

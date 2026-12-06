@@ -152,10 +152,11 @@ INSERT INTO t1(payload) VALUES('w');
 
 --echo
 --echo *** The first local binlog file must have exactly one ROTATE event
---echo *** (at its end). The second one must have none, as the third
---echo *** Binlog Server utility invocation started the third local binlog
---echo *** file without closing the second one with a ROTATE event, and the
---echo *** third one must have none either.
+--echo *** (at its end) and no STOP events. The second and the third ones
+--echo *** must have no ROTATE events and exactly one STOP event (at their
+--echo *** end), as every Binlog Server utility invocation that finishes
+--echo *** normally closes the local binlog file it has been writing to with
+--echo *** a STOP event.
 --echo *** Transaction dependency information must start over in the second
 --echo *** and in the third local binlog files: the first transaction in each
 --echo *** of them must have last_committed=0 and sequence_number=1, and the
@@ -173,6 +174,11 @@ INSERT INTO t1(payload) VALUES('w');
 --let $assert_match = Rotate to $second_binlog
 --source include/assert_grep.inc
 --let $assert_match =
+--let $assert_select = \sStop\$
+--let $assert_text = The first local binlog file must have no STOP events
+--let $assert_count = 0
+--source include/assert_grep.inc
+--let $assert_select = Rotate to
 
 --exec $MYSQL_BINLOG $saved_second_binlog > $binlog_dump_path
 --let $assert_text = The second local binlog file must have no ROTATE events
@@ -187,6 +193,10 @@ INSERT INTO t1(payload) VALUES('w');
 --let $assert_match = last_committed=0\s+sequence_number=1\s
 --source include/assert_grep.inc
 --let $assert_match =
+--let $assert_select = \sStop\$
+--let $assert_text = The second local binlog file must have exactly one STOP event
+--let $assert_count = 1
+--source include/assert_grep.inc
 --let $assert_select = Rotate to
 
 --exec $MYSQL_BINLOG $local_binlog_path > $binlog_dump_path
@@ -202,6 +212,10 @@ INSERT INTO t1(payload) VALUES('w');
 --let $assert_match = (?s)last_committed=0\s+sequence_number=1\s.*last_committed=[01]\s+sequence_number=2\s
 --source include/assert_grep.inc
 --let $assert_match =
+--let $assert_select = \sStop\$
+--let $assert_text = The third local binlog file must have exactly one STOP event
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 --echo
 --echo *** Simulating a binlog rotation interrupted after the fourth local
@@ -272,6 +286,10 @@ INSERT INTO t1(payload) VALUES('v');
 --let $assert_match = last_committed=0\s+sequence_number=1\s
 --source include/assert_grep.inc
 --let $assert_match =
+--let $assert_select = \sStop\$
+--let $assert_text = The fourth local binlog file must have exactly one STOP event
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 --remove_file $binlog_dump_path
 
