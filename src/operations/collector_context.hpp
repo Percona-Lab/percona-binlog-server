@@ -68,9 +68,16 @@ private:
   binsrv::storage_ptr storage_{};
   easymysql::library_ptr mysql_lib_{};
   binsrv::events::transaction_dependency_translator dependency_translator_{};
+  // in rewrite mode every process start begins a new local binlog file
+  // (unless the current one has no events in it), while reconnections within
+  // the same process continue the current one
+  bool local_binlog_started_{false};
 
   [[nodiscard]] bool
   open_connection_and_switch_to_replication(easymysql::connection &connection);
+  // in rewrite mode the current binlog file can be continued after a
+  // reconnection within the same process or when it has no events in it
+  [[nodiscard]] bool can_continue_current_binlog() const;
   void rewrite_and_process_binlog_event(
       const binsrv::events::event_view &current_event_v,
       binsrv::events::reader_context &context);

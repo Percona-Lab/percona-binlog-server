@@ -372,6 +372,18 @@ void collector_context::rewrite_and_process_binlog_event(
   // 2. FORMAT_DESCRIPTION
   // 3. PREVIOUS_GTIDS_LOG
 
+  // in case when the storage is not empty, the current binlog file has
+  // events in it, and this is the very first event after the process start,
+  // we always continue with the next binlog file, like MySQL server does
+  // after a restart, and generate the following:
+  // 1. ROTATE(artificial    ) <current base name>.<index + 1>:4
+  // 2. FORMAT_DESCRIPTION
+  // 3. PREVIOUS_GTIDS_LOG
+  // the previous binlog file is left as is: it may or may not end with a
+  // ROTATE(non-artificial) event (e.g. it is already there when the process
+  // was killed in the middle of a rotation or when the last binlog file was
+  // deleted by the user) and appending to it is never safe
+
   // in case when the storage is not empty, we are at transaction boundary,
   // and current binlog file reached the file size specified in the
   // 'rewrite_config', we need to generate the following:
@@ -379,6 +391,20 @@ void collector_context::rewrite_and_process_binlog_event(
   // 1. ROTATE(artificial    ) <rewrite.base_file_name>.<index + 1>:4
   // 2. FORMAT_DESCRIPTION
   // 3. PREVIOUS_GTIDS_LOG
+
+  // in case when the storage is not empty and this is the very first event
+  // either after a reconnection within the same process or after the
+  // process start when the current binlog file has no events in it (the
+  // process was killed after the binlog file was created but before any of
+  // its events were flushed), we continue the current binlog file and
+  // generate the following (FORMAT_DESCRIPTION and PREVIOUS_GTIDS_LOG are
+  // processed as info-only events only when the current binlog file has
+  // events in it):
+  // 1. ROTATE(artificial    ) <current binlog name>:4
+  // 2. FORMAT_DESCRIPTION
+  // 3. PREVIOUS_GTIDS_LOG
+  // skipping a binlog file without events would leave an empty non-last
+  // binlog file in the storage that cannot be served to replicas
 
   if (context.is_fresh() || (context.is_at_transaction_boundary() &&
                              storage_->get_current_position() >= file_size)) {
@@ -395,12 +421,15 @@ void collector_context::rewrite_and_process_binlog_event(
     if (storage_->is_empty()) {
       // the very first time we receive an event on an empty storage
       binlog_name = binsrv::events::composite_binlog_name{base_file_name, 1U};
-    } else if (context.is_fresh()) {
-      // this is the very first event we received after reconnection
-      // (the storage is not empty and we have an active binlog in it)
+    } else if (context.is_fresh() && can_continue_current_binlog()) {
+      // this is the very first event we received either after reconnection
+      // within the same process or after the process start when the current
+      // binlog file has no events in it
       binlog_name = storage_->get_current_binlog_name();
     } else {
-      // we are at transaction boundary and reached max binlog file size
+      // either this is the very first event we received after the process
+      // start (and the current binlog file has events in it) or we are at
+      // transaction boundary and reached max binlog file size
       binlog_name = storage_->get_current_binlog_name().next();
       dependency_translator_.start_local_binlog();
     }
@@ -449,6 +478,8 @@ void collector_context::rewrite_and_process_binlog_event(
         binsrv::log_severity::debug,
         "rewrite: generated previous gtids log event in the rewrite mode");
     process_binlog_event(generated_previous_gtids_log_event_v, context);
+
+    local_binlog_started_ = true;
   }
 
   // in rewrite mode we need to update next_event_position (and optional
@@ -460,6 +491,11 @@ void collector_context::rewrite_and_process_binlog_event(
       dependency_translator_, current_event_v, buffer,
       storage_->get_current_position())};
   process_binlog_event(event_copy_uv, context);
+}
+
+[[nodiscard]] bool collector_context::can_continue_current_binlog() const {
+  return local_binlog_started_ || storage_->get_current_position() <=
+                                      binsrv::events::magic_binlog_offset;
 }
 
 void collector_context::process_binlog_event(

@@ -1,5 +1,11 @@
 *** Resetting replication at the very beginning of the test.
 
+*** Creating a dedicated account for the Binlog Server utility.
+SET sql_log_bin = 0;
+CREATE USER 'binsrv_user'@'127.0.0.1' IDENTIFIED BY 'binsrv_password';
+GRANT REPLICATION SLAVE ON *.* TO 'binsrv_user'@'127.0.0.1';
+SET sql_log_bin = 1;
+
 *** Generating a configuration file in JSON format for the Binlog
 *** Server utility.
 
@@ -8,68 +14,76 @@
 *** Creating a temporary directory <BINSRV_STORAGE_PATH> for storing
 *** binlog files downloaded via the Binlog Server utility.
 
-*** Phase 1: T_first = CREATE TABLE t1 (1 GTID event, no
-*** Write_rows).
+*** Starting Binlog Server Utility in background in pull mode.
+
+*** Phase 1: T1 = CREATE TABLE t1 (no Write_rows).
 CREATE TABLE t1(id INT UNSIGNED NOT NULL AUTO_INCREMENT, PRIMARY KEY(id)) ENGINE=InnoDB;
 
-*** First binsrv invocation: writes T_first with
-*** sequence_number=1 to bnlg.000001 and persists
-*** next_local_seq=1 in the per-binlog metadata.
+*** Waiting till Binlog Server Utility receives T1.
+include/wait_for_pattern_in_file.inc [\[end_of_transaction\] [[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}:1$]
 
 *** Phase 2: arm the source dump thread to pause AFTER
 *** sending the first WRITE_ROWS event of any transaction.
-*** Combined with the short binsrv read_timeout, this freezes
-*** the second binsrv invocation mid-T_third (after T_third's
-*** GTID has been processed by binsrv but before T_third's
-*** XID can be received).
 SET @old_global_debug = @@global.debug;
 SET GLOBAL DEBUG = '+d,dump_thread_wait_after_send_write_rows';
 
-*** Workload that the second binsrv invocation will read:
-*** T_second (CREATE TABLE t2, no Write_rows; will be
-*** absorbed in full) and T_third (INSERT INTO t1, has
-*** Write_rows; binsrv will receive its GTID and prefix
-*** events and then time out waiting for the rest).
+*** Workload: T2 (CREATE TABLE t2, no Write_rows; will be
+*** received in full) and T3 (INSERT INTO t1, has Write_rows;
+*** only its GTID and the events up to WRITE_ROWS will be
+*** received).
 CREATE TABLE t2(id INT UNSIGNED NOT NULL AUTO_INCREMENT, PRIMARY KEY(id)) ENGINE=InnoDB;
 INSERT INTO t1 VALUES(DEFAULT);
 
-*** Second binsrv invocation: expected to exit with non-zero
-*** status after read_timeout. The storage destructor flushes
-*** the COMMITTED transaction (T_second) and persists the
-*** per-binlog metadata. The renumberer recovery snapshot
-*** persisted here MUST be next_local_seq=2 (committed, in
-*** lockstep with the flushed bytes) and not the speculative
-*** next_local_seq=3 produced by T_third's GTID rewrite.
+*** Waiting till the source dump thread pauses after sending
+*** the WRITE_ROWS event of T3.
 
-*** Releasing the paused source dump thread: SIGNAL wakes it
-*** from the debug_sync wait, after which its first attempt
-*** to send the next event fails on the half-closed socket
-*** and the dump thread exits. DEBUG flag is then restored so
-*** the new dump thread spawned by binsrv 3 does not pause.
-SET DEBUG_SYNC = 'now SIGNAL signal.continue';
+*** Locking the Binlog Server utility account and killing its
+*** connection (this also interrupts the debug sync wait), so that
+*** it discards the partial T3 and cannot reconnect until the
+*** account is unlocked.
+SET sql_log_bin = 0;
+ALTER USER 'binsrv_user'@'127.0.0.1' ACCOUNT LOCK;
+SET sql_log_bin = 1;
+
+*** Waiting till Binlog Server Utility fails to reconnect.
+include/wait_for_pattern_in_file.inc [unable to establish connection to mysql server]
+
+*** Restoring the DEBUG flag so that the dump thread spawned upon
+*** reconnection does not pause.
 SET GLOBAL DEBUG = @old_global_debug;
 SET DEBUG_SYNC = 'RESET';
 
-*** Third binsrv invocation: the source resends T_third
-*** (binsrv never acknowledged it), and the renumberer
-*** continues from the persisted committed snapshot. T_third
-*** must land as sequence_number=3 so bnlg.000001 ends up
-*** gap-free.
+*** Unlocking the Binlog Server utility account and waiting till
+*** Binlog Server Utility reconnects and receives the resent T3
+*** in full.
+SET sql_log_bin = 0;
+ALTER USER 'binsrv_user'@'127.0.0.1' ACCOUNT UNLOCK;
+SET sql_log_bin = 1;
+include/wait_for_pattern_in_file.inc [\[end_of_transaction\] [[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}:3$]
+*** Sending SIGTERM signal to the Binlog Server Utility and waiting for
+*** the process to terminate.
 
-*** Materializing bnlg.000001 produced across all three
-*** invocations and dumping it via mysqlbinlog for textual
-*** inspection.
+*** Materializing bnlg.000001.
 
-*** Validating that bnlg.000001 contains exactly 3 GTID
-*** events with contiguous sequence_numbers 1, 2, 3 and
-*** that every last_committed value references an in-file
-*** sequence_number. Aborts with --die on any invariant
-*** violation; produces no output otherwise.
-
-*** Removing temporary files.
+*** (last_committed, sequence_number, GTID) of the GTID events in
+*** bnlg.000001: T1, T2 and the resent T3, all received by the same
+*** process. The sequence_number of T3 must be 3 - a regression of
+*** the rollback of the renumberer state would make it 4, as the
+*** state would have advanced past the discarded partial T3.
+last_committed=0 sequence_number=1
+GTID_NEXT= '<server_uuid>:1'
+last_committed=1 sequence_number=2
+GTID_NEXT= '<server_uuid>:2'
+last_committed=2 sequence_number=3
+GTID_NEXT= '<server_uuid>:3'
 
 *** Dropping the tables.
 DROP TABLE t1, t2;
+
+*** Dropping the Binlog Server utility account.
+SET sql_log_bin = 0;
+DROP USER 'binsrv_user'@'127.0.0.1';
+SET sql_log_bin = 1;
 
 *** Removing the Binlog Server utility storage directory.
 

@@ -1,5 +1,11 @@
 *** Resetting replication at the very beginning of the test.
 
+*** Creating a dedicated account for the Binlog Server utility.
+SET sql_log_bin = 0;
+CREATE USER 'binsrv_user'@'127.0.0.1' IDENTIFIED BY 'binsrv_password';
+GRANT REPLICATION SLAVE ON *.* TO 'binsrv_user'@'127.0.0.1';
+SET sql_log_bin = 1;
+
 *** Generating a configuration file in JSON format for the Binlog
 *** Server utility.
 
@@ -8,17 +14,38 @@
 *** Creating a temporary directory <BINSRV_STORAGE_PATH> for storing
 *** binlog files downloaded via the Binlog Server utility.
 
-*** Phase 1: G:1, G:2, Y=G:4 in the source binlog.
+*** Starting Binlog Server Utility in background in pull mode.
 
-*** First binsrv invocation.
+*** Phase 1: T1, T2, T4 in the source binlog.
+
+*** Waiting till Binlog Server Utility receives T4.
+include/wait_for_pattern_in_file.inc [\[end_of_transaction\] 11111111-1111-1111-1111-111111111111:4$]
+
+*** Locking the Binlog Server utility account and killing its
+*** connection, so that it cannot reconnect until the account is
+*** unlocked.
+SET sql_log_bin = 0;
+ALTER USER 'binsrv_user'@'127.0.0.1' ACCOUNT LOCK;
+SET sql_log_bin = 1;
+
+*** Waiting till Binlog Server Utility fails to reconnect.
+include/wait_for_pattern_in_file.inc [unable to establish connection to mysql server]
 
 *** Phase 2: recreating the source binlog with a different
-*** commit order: G:1, G:2, U=G:3, Y=G:4, T=G:5.
+*** commit order: T1, T2, T3, T4, T5.
 
-*** Second binsrv invocation (receives only U and T).
+*** Unlocking the Binlog Server utility account and waiting till
+*** Binlog Server Utility reconnects and receives T3 and T5.
+SET sql_log_bin = 0;
+ALTER USER 'binsrv_user'@'127.0.0.1' ACCOUNT UNLOCK;
+SET sql_log_bin = 1;
+include/wait_for_pattern_in_file.inc [\[end_of_transaction\] 11111111-1111-1111-1111-111111111111:5$]
+
+*** Sending SIGTERM signal to the Binlog Server Utility and waiting for
+*** the process to terminate.
 
 *** (last_committed, sequence_number, GTID) of the GTID events in the
-*** phase 2 source binlog: G:1, G:2, U, Y, T.
+*** phase 2 source binlog: T1, T2, T3, T4, T5.
 last_committed=0 sequence_number=1
 GTID_NEXT= '11111111-1111-1111-1111-111111111111:1'
 last_committed=1 sequence_number=2
@@ -31,8 +58,8 @@ last_committed=3 sequence_number=5
 GTID_NEXT= '11111111-1111-1111-1111-111111111111:5'
 
 *** (last_committed, sequence_number, GTID) of the GTID events in the
-*** local binlog file: G:1, G:2, Y, U, T. T must have
-*** last_committed equal to the sequence_number of U.
+*** local binlog file: T1, T2, T4, T3, T5. T5 must have
+*** last_committed equal to the sequence_number of T3.
 last_committed=0 sequence_number=1
 GTID_NEXT= '11111111-1111-1111-1111-111111111111:1'
 last_committed=1 sequence_number=2
@@ -46,6 +73,11 @@ GTID_NEXT= '11111111-1111-1111-1111-111111111111:5'
 
 *** Dropping the tables.
 DROP TABLE t1, t2;
+
+*** Dropping the Binlog Server utility account.
+SET sql_log_bin = 0;
+DROP USER 'binsrv_user'@'127.0.0.1';
+SET sql_log_bin = 1;
 
 *** Removing the Binlog Server utility storage directory.
 

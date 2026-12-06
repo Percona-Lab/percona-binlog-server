@@ -1,0 +1,104 @@
+*** Resetting replication at the very beginning of the test.
+
+*** Generating a configuration file in JSON format for the Binlog
+*** Server utility.
+
+*** Determining binlog file directory from the server.
+
+*** Creating a temporary directory <BINSRV_STORAGE_PATH> for storing
+*** binlog files downloaded via the Binlog Server utility.
+
+*** Generating three transactions: the second one makes the first
+*** local binlog file exceed 1K, so that the third one is stored
+*** in the second local binlog file.
+CREATE TABLE t1(id INT UNSIGNED NOT NULL AUTO_INCREMENT, payload VARCHAR(2000) NOT NULL, PRIMARY KEY(id)) ENGINE=InnoDB;
+INSERT INTO t1(payload) VALUES(REPEAT('x', 1100));
+INSERT INTO t1(payload) VALUES('y');
+
+*** Executing the Binlog Server utility for the first time.
+
+*** Saving a copy of the first local binlog file (that ends with a
+*** ROTATE event).
+
+*** Simulating a binlog rotation interrupted after the second local
+*** binlog data file was created but before its metadata and the
+*** binlog index were updated: the second local binlog file holds
+*** only the magic binlog payload, has no metadata and is not in the
+*** binlog index.
+
+*** Executing the Binlog Server utility for the second time and
+*** expecting it to remove the leftover of the interrupted rotation
+*** and to store the third transaction in a re-created second local
+*** binlog file.
+include/assert_grep.inc [the leftover of the interrupted rotation must be removed]
+
+*** The first local binlog file must not be modified.
+
+*** Saving a copy of the re-created second local binlog file.
+
+*** Generating two more transactions and executing the Binlog
+*** Server utility for the third time: they must be stored in the
+*** third local binlog file even though the second one is far below
+*** 1K.
+INSERT INTO t1(payload) VALUES('z');
+INSERT INTO t1(payload) VALUES('w');
+
+*** The second local binlog file must not be modified.
+
+*** Checking the GTIDs stored in each local binlog file.
+first local binlog file:
+1
+2
+second local binlog file:
+3
+third local binlog file:
+4
+5
+
+*** The first local binlog file must have exactly one ROTATE event
+*** (at its end). The second one must have none, as the third
+*** Binlog Server utility invocation started the third local binlog
+*** file without closing the second one with a ROTATE event, and the
+*** third one must have none either.
+*** Transaction dependency information must start over in the second
+*** and in the third local binlog files: the first transaction in each
+*** of them must have last_committed=0 and sequence_number=1, and the
+*** second transaction in the third one must have sequence_number=2.
+include/assert_grep.inc [The first local binlog file must have exactly one ROTATE event]
+include/assert_grep.inc [The ROTATE event in the first local binlog file must point to the second one]
+include/assert_grep.inc [The second local binlog file must have no ROTATE events]
+include/assert_grep.inc [The second local binlog file must have one GTID event]
+include/assert_grep.inc [Sequence numbers must start over in the second local binlog file]
+include/assert_grep.inc [The third local binlog file must have no ROTATE events]
+include/assert_grep.inc [The third local binlog file must have two GTID events]
+include/assert_grep.inc [Sequence numbers must start over in the third local binlog file]
+
+*** Simulating a binlog rotation interrupted after the fourth local
+*** binlog file was created and added to the binlog index but before
+*** any of its events were flushed: its data file holds only the
+*** magic binlog payload and its metadata records exactly what is
+*** recorded for a newly created binlog file.
+include/read_file_to_var.inc
+
+*** Generating one more transaction and executing the Binlog Server
+*** utility for the fourth time: it must be stored in the fourth
+*** local binlog file, which has no events in it, instead of
+*** starting the fifth one.
+INSERT INTO t1(payload) VALUES('v');
+include/assert_grep.inc [The fourth local binlog file must be continued]
+
+*** The third local binlog file must not be modified.
+fourth local binlog file:
+6
+include/assert_grep.inc [Sequence numbers must start over in the fourth local binlog file]
+
+*** Removing temporary files.
+
+*** Dropping the table.
+DROP TABLE t1;
+
+*** Removing the Binlog Server utility storage directory.
+
+*** Removing the Binlog Server utility log file.
+
+*** Removing the Binlog Server utility configuration file.
