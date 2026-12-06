@@ -1,0 +1,296 @@
+--source ../include/have_binsrv.inc
+
+--source ../include/v80_v84_compatibility_defines.inc
+
+--source ../include/regexp_helpers.inc
+
+# Checks that in rewrite mode every Binlog Server utility invocation
+# starts a new local binlog file instead of appending to the last one
+# (PBS-165). Appending is never safe as the last local binlog file may
+# already be closed by a ROTATE event, for instance, when the utility was
+# killed in the middle of a binlog rotation (and the empty next binlog
+# file was removed upon the next start) or when the last binlog file
+# was deleted by the user. In this case transactions appended after the
+# ROTATE event would never be seen by a position-based replica that has
+# already moved to the next binlog file.
+# Also checks that transaction dependency information (last_committed /
+# sequence_number) starts over in every local binlog file started by a new
+# invocation.
+# Finally, checks that a local binlog file that was created and added to
+# the binlog index but has no events in it (the utility was killed before
+# any of its events were flushed) is continued instead of being skipped -
+# otherwise an empty non-last binlog file would remain in the storage, and
+# the utility would not be able to serve the binlog files that follow it to
+# replicas.
+
+--echo *** Resetting replication at the very beginning of the test.
+--disable_query_log
+eval $stmt_reset_binary_logs_and_gtids;
+--enable_query_log
+
+# identifying backend storage type ('file' or 's3')
+--source ../include/identify_storage_backend.inc
+
+# creating data directory, configuration file, etc.
+--let $binsrv_connect_timeout = 20
+--let $binsrv_read_timeout = 60
+--let $binsrv_idle_time = 10
+--let $binsrv_verify_checksum = TRUE
+--let $binsrv_replication_mode = gtid
+--let $binsrv_checkpoint_size = 1
+# small rewrite_file_size to make the first local binlog file end with
+# a ROTATE event
+--let $binsrv_rewrite_file_size = 1K
+--source ../include/set_up_binsrv_environment.inc
+
+--let $first_binlog = bnlg.000001
+--let $second_binlog = bnlg.000002
+--let $third_binlog = bnlg.000003
+--let $fourth_binlog = bnlg.000004
+--let $fifth_binlog = bnlg.000005
+--let $saved_first_binlog = $MYSQL_TMP_DIR/gtid_rewrite_restart.first
+--let $saved_second_binlog = $MYSQL_TMP_DIR/gtid_rewrite_restart.second
+--let $saved_index = $MYSQL_TMP_DIR/gtid_rewrite_restart.index
+--let $truncated_index = $MYSQL_TMP_DIR/gtid_rewrite_restart.index.truncated
+--let $magic_only_binlog = $MYSQL_TMP_DIR/gtid_rewrite_restart.magic
+
+--echo
+--echo *** Generating three transactions: the second one makes the first
+--echo *** local binlog file exceed 1K, so that the third one is stored
+--echo *** in the second local binlog file.
+CREATE TABLE t1(id INT UNSIGNED NOT NULL AUTO_INCREMENT, payload VARCHAR(2000) NOT NULL, PRIMARY KEY(id)) ENGINE=InnoDB;
+INSERT INTO t1(payload) VALUES(REPEAT('x', 1100));
+INSERT INTO t1(payload) VALUES('y');
+
+--echo
+--echo *** Executing the Binlog Server utility for the first time.
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+--echo
+--echo *** Saving a copy of the first local binlog file (that ends with a
+--echo *** ROTATE event).
+--let $storage_object = $binsrv_storage_path/$first_binlog
+--let $local_file = $saved_first_binlog
+--source ../include/download_storage_object.inc
+
+--echo
+--echo *** Simulating a binlog rotation interrupted after the second local
+--echo *** binlog data file was created but before its metadata and the
+--echo *** binlog index were updated: the second local binlog file holds
+--echo *** only the magic binlog payload, has no metadata and is not in the
+--echo *** binlog index.
+--let $storage_object = $binsrv_storage_path/$second_binlog
+--let $local_file = $saved_second_binlog
+--source ../include/download_storage_object.inc
+--exec head -c 4 $saved_second_binlog > $magic_only_binlog
+--remove_file $saved_second_binlog
+--let $local_file = $magic_only_binlog
+--source ../include/upload_storage_object.inc
+--let $storage_object = $binsrv_storage_path/$second_binlog.json
+--source ../include/remove_storage_object.inc
+--let $storage_object = $binsrv_storage_path/binlog.index
+--let $local_file = $saved_index
+--source ../include/download_storage_object.inc
+--exec head -n 1 $saved_index > $truncated_index
+--let $local_file = $truncated_index
+--source ../include/upload_storage_object.inc
+
+--echo
+--echo *** Executing the Binlog Server utility for the second time and
+--echo *** expecting it to remove the leftover of the interrupted rotation
+--echo *** and to store the third transaction in a re-created second local
+--echo *** binlog file.
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+--let $assert_text = the leftover of the interrupted rotation must be removed
+--let $assert_file = $binsrv_log_path
+--let $assert_select = found binlog data file '$second_binlog' left after an interrupted binlog rotation
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+--echo
+--echo *** The first local binlog file must not be modified.
+--let $local_file = $saved_first_binlog
+--let $storage_object = $binsrv_storage_path/$first_binlog
+--source ../include/diff_with_storage_object.inc
+
+--echo
+--echo *** Saving a copy of the re-created second local binlog file.
+--let $storage_object = $binsrv_storage_path/$second_binlog
+--let $local_file = $saved_second_binlog
+--source ../include/download_storage_object.inc
+
+--echo
+--echo *** Generating two more transactions and executing the Binlog
+--echo *** Server utility for the third time: they must be stored in the
+--echo *** third local binlog file even though the second one is far below
+--echo *** 1K.
+INSERT INTO t1(payload) VALUES('z');
+INSERT INTO t1(payload) VALUES('w');
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+--echo
+--echo *** The second local binlog file must not be modified.
+--let $local_file = $saved_second_binlog
+--let $storage_object = $binsrv_storage_path/$second_binlog
+--source ../include/diff_with_storage_object.inc
+
+--echo
+--echo *** Checking the GTIDs stored in each local binlog file.
+--let $local_binlog_path = $MYSQL_TMP_DIR/gtid_rewrite_restart.binlog
+--let $extract_gtids = grep "^SET @@SESSION.GTID_NEXT= '" | grep -oE "$uuid_regexp:[0-9]+" | sed -E 's/.*://'
+
+--echo first local binlog file:
+--exec $MYSQL_BINLOG $saved_first_binlog | $extract_gtids
+--echo second local binlog file:
+--exec $MYSQL_BINLOG $saved_second_binlog | $extract_gtids
+--echo third local binlog file:
+--let $storage_object = $binsrv_storage_path/$third_binlog
+--let $local_file = $local_binlog_path
+--source ../include/download_storage_object.inc
+--exec $MYSQL_BINLOG $local_binlog_path | $extract_gtids
+
+--echo
+--echo *** The first local binlog file must have exactly one ROTATE event
+--echo *** (at its end). The second one must have none, as the third
+--echo *** Binlog Server utility invocation started the third local binlog
+--echo *** file without closing the second one with a ROTATE event, and the
+--echo *** third one must have none either.
+--echo *** Transaction dependency information must start over in the second
+--echo *** and in the third local binlog files: the first transaction in each
+--echo *** of them must have last_committed=0 and sequence_number=1, and the
+--echo *** second transaction in the third one must have sequence_number=2.
+--let $binlog_dump_path = $MYSQL_TMP_DIR/gtid_rewrite_restart.dump
+--let $assert_file = $binlog_dump_path
+--let $assert_select = Rotate to
+
+--exec $MYSQL_BINLOG $saved_first_binlog > $binlog_dump_path
+--let $assert_text = The first local binlog file must have exactly one ROTATE event
+--let $assert_count = 1
+--source include/assert_grep.inc
+--let $assert_text = The ROTATE event in the first local binlog file must point to the second one
+--let $assert_count =
+--let $assert_match = Rotate to $second_binlog
+--source include/assert_grep.inc
+--let $assert_match =
+
+--exec $MYSQL_BINLOG $saved_second_binlog > $binlog_dump_path
+--let $assert_text = The second local binlog file must have no ROTATE events
+--let $assert_count = 0
+--source include/assert_grep.inc
+--let $assert_select = sequence_number=
+--let $assert_text = The second local binlog file must have one GTID event
+--let $assert_count = 1
+--source include/assert_grep.inc
+--let $assert_text = Sequence numbers must start over in the second local binlog file
+--let $assert_count =
+--let $assert_match = last_committed=0\s+sequence_number=1\s
+--source include/assert_grep.inc
+--let $assert_match =
+--let $assert_select = Rotate to
+
+--exec $MYSQL_BINLOG $local_binlog_path > $binlog_dump_path
+--let $assert_text = The third local binlog file must have no ROTATE events
+--let $assert_count = 0
+--source include/assert_grep.inc
+--let $assert_select = sequence_number=
+--let $assert_text = The third local binlog file must have two GTID events
+--let $assert_count = 2
+--source include/assert_grep.inc
+--let $assert_text = Sequence numbers must start over in the third local binlog file
+--let $assert_count =
+--let $assert_match = (?s)last_committed=0\s+sequence_number=1\s.*last_committed=[01]\s+sequence_number=2\s
+--source include/assert_grep.inc
+--let $assert_match =
+
+--echo
+--echo *** Simulating a binlog rotation interrupted after the fourth local
+--echo *** binlog file was created and added to the binlog index but before
+--echo *** any of its events were flushed: its data file holds only the
+--echo *** magic binlog payload and its metadata records exactly what is
+--echo *** recorded for a newly created binlog file.
+--let $local_file = $magic_only_binlog
+--let $storage_object = $binsrv_storage_path/$fourth_binlog
+--source ../include/upload_storage_object.inc
+
+--let $third_metadata = $MYSQL_TMP_DIR/gtid_rewrite_restart.third.json
+--let $fourth_metadata = $MYSQL_TMP_DIR/gtid_rewrite_restart.fourth.json
+--let $storage_object = $binsrv_storage_path/$third_binlog.json
+--let $local_file = $third_metadata
+--source ../include/download_storage_object.inc
+--let $read_from_file = $third_metadata
+--source include/read_file_to_var.inc
+--let $write_var = `SELECT JSON_SET('$result', '$.size', 4, '$.previous_gtids', @@GLOBAL.gtid_executed, '$.added_gtids', '', '$.min_timestamp', '1970-01-01T00:00:00', '$.max_timestamp', '1970-01-01T00:00:00', '$.last_sequence_number', 0)`
+--let $write_to_file = $fourth_metadata
+--source include/write_var_to_file.inc
+--let $local_file = $fourth_metadata
+--let $storage_object = $binsrv_storage_path/$fourth_binlog.json
+--source ../include/upload_storage_object.inc
+
+--let $extended_index = $MYSQL_TMP_DIR/gtid_rewrite_restart.index.extended
+--let $storage_object = $binsrv_storage_path/binlog.index
+--let $local_file = $extended_index
+--source ../include/download_storage_object.inc
+--exec echo "./$fourth_binlog" >> $extended_index
+--let $local_file = $extended_index
+--source ../include/upload_storage_object.inc
+
+--echo
+--echo *** Generating one more transaction and executing the Binlog Server
+--echo *** utility for the fourth time: it must be stored in the fourth
+--echo *** local binlog file, which has no events in it, instead of
+--echo *** starting the fifth one.
+INSERT INTO t1(payload) VALUES('v');
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+--let $assert_text = The fourth local binlog file must be continued
+--let $assert_file = $binsrv_log_path
+--let $assert_select = opened an existing \(with magic payload only\) binlog file: $fourth_binlog
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+--let $storage_object = $binsrv_storage_path/$fifth_binlog
+--source ../include/assert_storage_object_absent.inc
+
+--echo
+--echo *** The third local binlog file must not be modified.
+--let $local_file = $local_binlog_path
+--let $storage_object = $binsrv_storage_path/$third_binlog
+--source ../include/diff_with_storage_object.inc
+
+--let $fourth_binlog_path = $MYSQL_TMP_DIR/gtid_rewrite_restart.fourth
+--let $storage_object = $binsrv_storage_path/$fourth_binlog
+--let $local_file = $fourth_binlog_path
+--source ../include/download_storage_object.inc
+--echo fourth local binlog file:
+--exec $MYSQL_BINLOG $fourth_binlog_path | $extract_gtids
+--exec $MYSQL_BINLOG $fourth_binlog_path > $binlog_dump_path
+--let $assert_file = $binlog_dump_path
+--let $assert_select = sequence_number=
+--let $assert_text = Sequence numbers must start over in the fourth local binlog file
+--let $assert_count =
+--let $assert_match = last_committed=0\s+sequence_number=1\s
+--source include/assert_grep.inc
+--let $assert_match =
+
+--remove_file $binlog_dump_path
+
+--echo
+--echo *** Removing temporary files.
+--remove_file $fourth_binlog_path
+--remove_file $extended_index
+--remove_file $fourth_metadata
+--remove_file $third_metadata
+--remove_file $local_binlog_path
+--remove_file $saved_second_binlog
+--remove_file $truncated_index
+--remove_file $saved_index
+--remove_file $magic_only_binlog
+--remove_file $saved_first_binlog
+
+--echo
+--echo *** Dropping the table.
+DROP TABLE t1;
+
+# cleaning up
+--source ../include/tear_down_binsrv_environment.inc
