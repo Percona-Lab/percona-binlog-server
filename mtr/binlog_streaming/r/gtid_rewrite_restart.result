@@ -56,22 +56,26 @@ third local binlog file:
 5
 
 *** The first local binlog file must have exactly one ROTATE event
-*** (at its end). The second one must have none, as the third
-*** Binlog Server utility invocation started the third local binlog
-*** file without closing the second one with a ROTATE event, and the
-*** third one must have none either.
+*** (at its end) and no STOP events. The second and the third ones
+*** must have no ROTATE events and exactly one STOP event (at their
+*** end), as every Binlog Server utility invocation that finishes
+*** normally closes the local binlog file it has been writing to with
+*** a STOP event.
 *** Transaction dependency information must start over in the second
 *** and in the third local binlog files: the first transaction in each
 *** of them must have last_committed=0 and sequence_number=1, and the
 *** second transaction in the third one must have sequence_number=2.
 include/assert_grep.inc [The first local binlog file must have exactly one ROTATE event]
 include/assert_grep.inc [The ROTATE event in the first local binlog file must point to the second one]
+include/assert_grep.inc [The first local binlog file must have no STOP events]
 include/assert_grep.inc [The second local binlog file must have no ROTATE events]
 include/assert_grep.inc [The second local binlog file must have one GTID event]
 include/assert_grep.inc [Sequence numbers must start over in the second local binlog file]
+include/assert_grep.inc [The second local binlog file must have exactly one STOP event]
 include/assert_grep.inc [The third local binlog file must have no ROTATE events]
 include/assert_grep.inc [The third local binlog file must have two GTID events]
 include/assert_grep.inc [Sequence numbers must start over in the third local binlog file]
+include/assert_grep.inc [The third local binlog file must have exactly one STOP event]
 
 *** Simulating a binlog rotation interrupted after the fourth local
 *** binlog file was created and added to the binlog index but before
@@ -91,6 +95,7 @@ include/assert_grep.inc [The fourth local binlog file must be continued]
 fourth local binlog file:
 6
 include/assert_grep.inc [Sequence numbers must start over in the fourth local binlog file]
+include/assert_grep.inc [The fourth local binlog file must have exactly one STOP event]
 
 *** Removing temporary files.
 

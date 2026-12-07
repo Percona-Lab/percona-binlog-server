@@ -46,6 +46,11 @@ include/assert.inc [There must be exactly 4 transactions in the local binlog fil
 include/read_file_to_var.inc
 include/assert.inc [GTIDs stored in the local binlog file must be equal to gtid_executed]
 
+*** Checking that the local binlog file has exactly one STOP event:
+*** reconnections after the server restarts must not close it, while
+*** the graceful termination must.
+include/assert_grep.inc [The local binlog file must have exactly one STOP event]
+
 *** Removing temporary files.
 
 *** Dropping the table.

@@ -1,0 +1,166 @@
+--source ../include/have_binsrv.inc
+
+--source include/have_debug_sync.inc
+
+--source ../include/v80_v84_compatibility_defines.inc
+
+--source ../include/regexp_helpers.inc
+
+--source include/count_sessions.inc
+
+# Checks that in rewrite mode a graceful termination of the Binlog Server
+# utility in the middle of the very first transaction of a newly created
+# local binlog file does not close this binlog file with a STOP event.
+#
+# The FORMAT_DESCRIPTION and PREVIOUS_GTIDS_LOG events of a newly created
+# local binlog file are not at a transaction boundary, so they are
+# discarded together with the incomplete first transaction, and the binlog
+# file is left with the magic binlog payload only. A STOP event appended
+# right after the magic binlog payload would make it an invalid binlog file
+# that the next run would neither continue nor be able to serve. Instead,
+# the binlog file must be closed as is, so that the next run continues it.
+
+--echo *** Resetting replication at the very beginning of the test.
+--disable_query_log
+eval $stmt_reset_binary_logs_and_gtids;
+--enable_query_log
+
+# identifying backend storage type ('file' or 's3')
+--source ../include/identify_storage_backend.inc
+
+# creating data directory, configuration file, etc.
+--let $binsrv_connect_timeout = 20
+# short read_timeout to make the utility notice the SIGTERM signal quickly
+# while the source dump thread is paused
+--let $binsrv_read_timeout = 5
+--let $binsrv_idle_time = 1
+--let $binsrv_verify_checksum = TRUE
+--let $binsrv_replication_mode = gtid
+--let $binsrv_checkpoint_size = 1
+--let $binsrv_rewrite_file_size = 1G
+--source ../include/set_up_binsrv_environment.inc
+
+--let $first_binlog = bnlg.000001
+--let $second_binlog = bnlg.000002
+
+CREATE TABLE t1(id INT UNSIGNED NOT NULL AUTO_INCREMENT, PRIMARY KEY(id)) ENGINE=InnoDB;
+--disable_query_log
+eval $stmt_reset_binary_logs_and_gtids;
+--enable_query_log
+
+--echo
+--echo *** Arming the source dump thread to pause AFTER sending the first
+--echo *** WRITE_ROWS event of any transaction.
+SET @old_global_debug = @@global.debug;
+SET GLOBAL DEBUG = '+d,dump_thread_wait_after_send_write_rows';
+
+--echo
+--echo *** Generating a transaction that the Binlog Server utility will
+--echo *** receive only partially.
+INSERT INTO t1 VALUES(DEFAULT);
+
+--echo
+--echo *** Starting Binlog Server Utility in background in pull mode on an
+--echo *** empty storage.
+--let $proc_command_line = $BINSRV pull $binsrv_config_file_path > /dev/null
+--source ../include/start_proc_in_background.inc
+
+--echo
+--echo *** Waiting till the source dump thread pauses after sending the
+--echo *** WRITE_ROWS event, i.e. till the Binlog Server utility creates the
+--echo *** first local binlog file and receives a part of the transaction.
+let $wait_condition = SELECT COUNT(*) = 1 FROM information_schema.processlist WHERE COMMAND = 'Binlog Dump GTID' AND STATE LIKE 'debug sync point%';
+--source include/wait_condition.inc
+
+--echo
+--echo *** Waiting till the Binlog Server utility processes the WRITE_ROWS
+--echo *** event (the source dump thread pausing guarantees only that the
+--echo *** event has been sent).
+--file_exists $binsrv_log_path 60
+--let $grep_pattern = event  : write_rows\$
+--let $grep_file = $binsrv_log_path
+--let $wait_timeout = 60
+--source include/wait_for_pattern_in_file.inc
+
+--echo
+--echo *** Sending SIGTERM signal to the Binlog Server Utility and waiting for
+--echo *** the process to terminate.
+--source ../include/terminate_proc.inc
+
+--echo
+--echo *** Releasing the paused source dump thread and restoring the DEBUG
+--echo *** flag.
+SET DEBUG_SYNC = 'now SIGNAL signal.continue';
+let $wait_condition = SELECT COUNT(*) = 0 FROM information_schema.processlist WHERE COMMAND = 'Binlog Dump GTID' AND STATE LIKE 'debug sync point%';
+--source include/wait_condition.inc
+SET GLOBAL DEBUG = @old_global_debug;
+SET DEBUG_SYNC = 'RESET';
+
+--echo
+--echo *** The first local binlog file must hold the magic binlog payload
+--echo *** only.
+--let $local_binlog_path = $MYSQL_TMP_DIR/gtid_rewrite_terminate_partial.binlog
+--let $storage_object = $binsrv_storage_path/$first_binlog
+--let $local_file = $local_binlog_path
+--source ../include/download_storage_object.inc
+--let $binlog_size_path = $MYSQL_TMP_DIR/gtid_rewrite_terminate_partial.size
+--exec wc -c < $local_binlog_path > $binlog_size_path
+--let $read_from_file = $binlog_size_path
+--source include/read_file_to_var.inc
+--let $assert_text = The first local binlog file must hold the magic binlog payload only
+--let $assert_cond = $result = 4
+--source include/assert.inc
+--remove_file $binlog_size_path
+--remove_file $local_binlog_path
+
+--echo
+--echo *** Executing the Binlog Server utility in fetch mode: it must
+--echo *** continue the first local binlog file instead of starting the
+--echo *** second one.
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+--let $assert_text = The first local binlog file must be continued
+--let $assert_file = $binsrv_log_path
+--let $assert_select = opened an existing \(with magic payload only\) binlog file: $first_binlog
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+--let $storage_object = $binsrv_storage_path/$second_binlog
+--source ../include/assert_storage_object_absent.inc
+
+--echo
+--echo *** The first local binlog file must hold the transaction followed by
+--echo *** exactly one STOP event.
+--let $storage_object = $binsrv_storage_path/$first_binlog
+--let $local_file = $local_binlog_path
+--source ../include/download_storage_object.inc
+--let $binlog_dump_path = $MYSQL_TMP_DIR/gtid_rewrite_terminate_partial.dump
+--exec $MYSQL_BINLOG $local_binlog_path > $binlog_dump_path
+--let $assert_file = $binlog_dump_path
+--let $assert_text = The first local binlog file must have exactly one GTID event
+--let $assert_select = GTID_NEXT= '$uuid_regexp:1'
+--let $assert_count = 1
+--source include/assert_grep.inc
+--let $assert_text = The first local binlog file must have exactly one STOP event
+--let $assert_select = \sStop\$
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+--echo
+--echo *** Removing temporary files.
+--remove_file $binlog_dump_path
+--remove_file $local_binlog_path
+
+--echo
+--echo *** Dropping the table.
+DROP TABLE t1;
+
+# cleaning up
+--source ../include/tear_down_binsrv_environment.inc
+
+# As the Binlog Server Utility interrupts the connection upon termination,
+# here we need to close it on the MySQL server side as well in order to make
+# sure that MTR 'check-test' before and after the test produces the same
+# output.
+--source ../include/kill_binlog_dump_connection.inc
+--source include/wait_until_count_sessions.inc

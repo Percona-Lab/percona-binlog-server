@@ -1,0 +1,66 @@
+*** Resetting replication at the very beginning of the test.
+
+*** Generating a configuration file in JSON format for the Binlog
+*** Server utility.
+
+*** Determining binlog file directory from the server.
+
+*** Creating a temporary directory <BINSRV_STORAGE_PATH> for storing
+*** binlog files downloaded via the Binlog Server utility.
+CREATE TABLE t1(id INT UNSIGNED NOT NULL AUTO_INCREMENT, PRIMARY KEY(id)) ENGINE=InnoDB;
+
+*** Arming the source dump thread to pause AFTER sending the first
+*** WRITE_ROWS event of any transaction.
+SET @old_global_debug = @@global.debug;
+SET GLOBAL DEBUG = '+d,dump_thread_wait_after_send_write_rows';
+
+*** Generating a transaction that the Binlog Server utility will
+*** receive only partially.
+INSERT INTO t1 VALUES(DEFAULT);
+
+*** Starting Binlog Server Utility in background in pull mode on an
+*** empty storage.
+
+*** Waiting till the source dump thread pauses after sending the
+*** WRITE_ROWS event, i.e. till the Binlog Server utility creates the
+*** first local binlog file and receives a part of the transaction.
+
+*** Waiting till the Binlog Server utility processes the WRITE_ROWS
+*** event (the source dump thread pausing guarantees only that the
+*** event has been sent).
+include/wait_for_pattern_in_file.inc [event  : write_rows$]
+
+*** Sending SIGTERM signal to the Binlog Server Utility and waiting for
+*** the process to terminate.
+
+*** Releasing the paused source dump thread and restoring the DEBUG
+*** flag.
+SET DEBUG_SYNC = 'now SIGNAL signal.continue';
+SET GLOBAL DEBUG = @old_global_debug;
+SET DEBUG_SYNC = 'RESET';
+
+*** The first local binlog file must hold the magic binlog payload
+*** only.
+include/read_file_to_var.inc
+include/assert.inc [The first local binlog file must hold the magic binlog payload only]
+
+*** Executing the Binlog Server utility in fetch mode: it must
+*** continue the first local binlog file instead of starting the
+*** second one.
+include/assert_grep.inc [The first local binlog file must be continued]
+
+*** The first local binlog file must hold the transaction followed by
+*** exactly one STOP event.
+include/assert_grep.inc [The first local binlog file must have exactly one GTID event]
+include/assert_grep.inc [The first local binlog file must have exactly one STOP event]
+
+*** Removing temporary files.
+
+*** Dropping the table.
+DROP TABLE t1;
+
+*** Removing the Binlog Server utility storage directory.
+
+*** Removing the Binlog Server utility log file.
+
+*** Removing the Binlog Server utility configuration file.

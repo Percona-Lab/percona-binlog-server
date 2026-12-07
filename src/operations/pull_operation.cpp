@@ -154,6 +154,7 @@ generic_operation<mode_type::pull>::generic_operation(
             collector_ctx.receive_binlog_events(io_ctx);
             ++iteration_number;
           }
+          collector_ctx.finalize();
         } catch (...) {
           operation_exception = std::current_exception();
         }

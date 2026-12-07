@@ -41,6 +41,7 @@
 
 #include "binsrv/events/code_type.hpp"
 #include "binsrv/events/common_header_flag_type.hpp"
+#include "binsrv/events/common_types.hpp"
 #include "binsrv/events/event.hpp"
 #include "binsrv/events/event_view.hpp"
 #include "binsrv/events/protocol_traits_fwd.hpp"
@@ -48,6 +49,7 @@
 #include "binsrv/events/rewriter.hpp"
 
 #include "binsrv/gtids/common_types.hpp"
+#include "binsrv/gtids/gtid.hpp"
 
 #include "easymysql/connection.hpp"
 #include "easymysql/core_error.hpp"
@@ -56,8 +58,10 @@
 #include "operations/event_generation_helpers.hpp"
 #include "operations/logger_helpers.hpp"
 
+#include "util/byte_span.hpp"
 #include "util/byte_span_fwd.hpp"
 #include "util/command_line_helpers.hpp"
+#include "util/ctime_timestamp.hpp"
 #include "util/exception_location_helpers.hpp"
 
 namespace operations {
@@ -186,19 +190,13 @@ bool collector_context::receive_binlog_events(
   //    when everything has been fetched, in "pull", blocking mode this
   //    happens when the server-side Binlog Dump thread is killed (for
   //    instance, during the server shutdown)
-  if (io_ctx.stopped()) {
-    // case (1)
-    logger_->log(binsrv::log_severity::info,
-                 "fetching binlog events loop terminated by signal");
-    return false;
-  }
 
-  // cases (2) and (3)
-
-  // Truncate the in-memory event buffer to the last completed transaction so
-  // the persisted stream offset matches a transaction boundary. On reconnect,
-  // reader_context always expects the first logical event after the
-  // pseudo-preamble to be anonymous_gtid_log / gtid_log / gtid_tagged_log
+  // In all three cases, truncate the in-memory event buffer to the last
+  // completed transaction so the persisted stream offset matches a
+  // transaction boundary (this is also what 'finalize()' relies on). On
+  // reconnect, reader_context always expects the first logical event after
+  // the pseudo-preamble to be anonymous_gtid_log / gtid_log /
+  // gtid_tagged_log
   storage_->discard_incomplete_transaction_events();
 
   // connection termination is a good place to flush any remaining data
@@ -211,6 +209,13 @@ bool collector_context::receive_binlog_events(
   // make the server send them again, and they would be stored twice
   storage_->flush_event_buffer();
 
+  if (io_ctx.stopped()) {
+    // case (1)
+    logger_->log(binsrv::log_severity::info,
+                 "fetching binlog events loop terminated by signal");
+    return false;
+  }
+
   if (fetch_result) {
     // case (3)
     logger_->log(binsrv::log_severity::info,
@@ -222,6 +227,43 @@ bool collector_context::receive_binlog_events(
   logger_->log(binsrv::log_severity::info,
                "timed out waiting for events and disconnected");
   return false;
+}
+
+void collector_context::finalize() {
+  // in position-based replication mode binlog files are stored exactly as
+  // they were on the MySQL server; in rewrite mode a binlog file is open
+  // only if this process has received at least one transaction
+  if (!storage_->is_in_gtid_replication_mode() || !storage_->is_binlog_open()) {
+    return;
+  }
+
+  // 'receive_binlog_events()' always leaves the event buffer at a transaction
+  // boundary, so the STOP event follows the last complete transaction
+
+  // however, the FORMAT_DESCRIPTION and PREVIOUS_GTIDS_LOG events of a newly
+  // created binlog file are not at a transaction boundary themselves, so they
+  // are discarded together with an incomplete first transaction - such a
+  // binlog file holds only the magic binlog payload and is closed without a
+  // STOP event, so that the next run continues it
+  if (storage_->get_current_position() <= binsrv::events::magic_binlog_offset) {
+    process_rotate_or_stop_event();
+    return;
+  }
+
+  const auto server_id{config_->root().get<"replication">().get<"server_id">()};
+  const auto timestamp{util::ctime_timestamp::now()};
+  binsrv::events::event_storage event_buffer;
+  generate_stop_event_ex(
+      event_buffer, true /* include checksum */,
+      static_cast<std::uint32_t>(storage_->get_current_position()), timestamp,
+      server_id);
+  logger_->log(binsrv::log_severity::debug,
+               "rewrite: generated stop event in the rewrite mode");
+
+  storage_->write_event(
+      util::const_byte_span{event_buffer}, true /* at transaction boundary */,
+      binsrv::gtids::gtid{}, timestamp, binsrv::events::seq_no_t{});
+  process_rotate_or_stop_event();
 }
 
 bool collector_context::open_connection_and_switch_to_replication(
@@ -438,7 +480,7 @@ void collector_context::rewrite_and_process_binlog_event(
       // generate and process ROTATE(non-artificial) event
       offset = static_cast<std::uint32_t>(storage_->get_current_position());
       const auto generated_rotate_event_v{generate_rotate_event(
-          event_buffer, context, offset, true /* current timestamp */,
+          event_buffer, context, offset, util::ctime_timestamp::now(),
           server_id, false /* non-artificial */, binlog_name,
           binsrv::events::magic_binlog_offset)};
       logger_->log(binsrv::log_severity::debug,
@@ -449,10 +491,11 @@ void collector_context::rewrite_and_process_binlog_event(
     // generate and process ROTATE(artificial) event
     offset = binsrv::events::magic_binlog_offset;
     // artificial ROTATE event must include zero timestamp
-    const auto generated_artificial_rotate_event_v{generate_rotate_event(
-        event_buffer, context, offset, false /* zero timestamp */, server_id,
-        true /* artificial */, binlog_name,
-        binsrv::events::magic_binlog_offset)};
+    const auto generated_artificial_rotate_event_v{
+        generate_rotate_event(event_buffer, context, offset,
+                              util::ctime_timestamp{} /* zero timestamp */,
+                              server_id, true /* artificial */, binlog_name,
+                              binsrv::events::magic_binlog_offset)};
     logger_->log(
         binsrv::log_severity::debug,
         "rewrite: generated artificial rotate event in the rewrite mode");
@@ -478,8 +521,6 @@ void collector_context::rewrite_and_process_binlog_event(
         binsrv::log_severity::debug,
         "rewrite: generated previous gtids log event in the rewrite mode");
     process_binlog_event(generated_previous_gtids_log_event_v, context);
-
-    local_binlog_started_ = true;
   }
 
   // in rewrite mode we need to update next_event_position (and optional
@@ -494,8 +535,12 @@ void collector_context::rewrite_and_process_binlog_event(
 }
 
 [[nodiscard]] bool collector_context::can_continue_current_binlog() const {
-  return local_binlog_started_ || storage_->get_current_position() <=
-                                      binsrv::events::magic_binlog_offset;
+  // in rewrite mode a binlog file is open only if this process has already
+  // opened (or created) it upon receiving its first transaction - it stays
+  // open across reconnections and is closed only to be immediately replaced
+  // by the next one (size-based rotation) or by 'finalize()'
+  return storage_->is_binlog_open() || storage_->get_current_position() <=
+                                           binsrv::events::magic_binlog_offset;
 }
 
 void collector_context::process_binlog_event(

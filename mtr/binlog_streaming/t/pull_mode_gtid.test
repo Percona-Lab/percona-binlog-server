@@ -137,6 +137,19 @@ if ($storage_backend == s3)
 --source include/assert.inc
 
 --echo
+--echo *** Checking that the local binlog file has exactly one STOP event:
+--echo *** reconnections after the server restarts must not close it, while
+--echo *** the graceful termination must.
+--let $binlog_dump_path = $MYSQL_TMP_DIR/pull_mode_gtid.dump
+--exec $MYSQL_BINLOG $local_binlog_path > $binlog_dump_path
+--let $assert_text = The local binlog file must have exactly one STOP event
+--let $assert_file = $binlog_dump_path
+--let $assert_select = \sStop\$
+--let $assert_count = 1
+--source include/assert_grep.inc
+--remove_file $binlog_dump_path
+
+--echo
 --echo *** Removing temporary files.
 --remove_file $gtid_count_path
 --remove_file $gtid_list_path
