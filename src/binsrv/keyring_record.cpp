@@ -32,10 +32,14 @@ void keyring_record::validate() const {
         "unsupported cipher in keyring record: '" + key_id + "'");
   }
 
-  if (get<"data_hex">().get_size() !=
-      opensslpp::cipher_context::get_key_size_in_bytes(cipher_name)) {
+  const auto actual_key_size{get<"data_hex">().get_size()};
+  const auto expected_key_size{
+      opensslpp::cipher_context::get_key_size_in_bytes(cipher_name)};
+  if (actual_key_size != expected_key_size) {
     util::exception_location().raise<std::invalid_argument>(
-        "key data length mismatch in keyring record '" + key_id + "'");
+        "key data length mismatch in keyring record '" + key_id +
+        "': " + std::to_string(actual_key_size) + " bytes, " + cipher_name +
+        " needs " + std::to_string(expected_key_size));
   }
 }
 

@@ -282,6 +282,23 @@ DROP TABLE keyring_tbl;
 --assert(`SELECT JSON_EXTRACT('$result', '$.status') = 'error'`)
 --assert(`SELECT JSON_EXTRACT('$result', '$.message') = '$missing_kek_message'`)
 
+# replacing the keyring with one that has a record whose key size does not
+# match its cipher (31 bytes for AES-256-GCM)
+--let $binsrv_encryption_keyring_content = `SELECT JSON_ARRAY(JSON_OBJECT('id', 'beta', 'cipher', 'AES-256-GCM', 'data_hex', '00112233445566778899AABBCCDDEEFFFFEEDDCCBBAA998877665544332211'))`
+--source ../include/generate_keyring_data_file.inc
+
+--echo
+--echo *** Executing the Binlog Server utility in the 'list' mode
+--echo *** with a keyring that has a record with an invalid key size.
+--error 1
+--exec $BINSRV list $binsrv_config_file_path > $read_from_file
+--source include/read_file_to_var.inc
+# the message contains single quotes, so they must be escaped before
+# substituting $result into an SQL string literal
+--let $result = escape(\',$result)
+--assert(`SELECT JSON_EXTRACT('$result', '$.status') = 'error'`)
+--assert(`SELECT JSON_EXTRACT('$result', '$.message') = "key data length mismatch in keyring record 'beta': 31 bytes, AES-256-GCM needs 32"`)
+
 --echo
 --echo *** Dropping the table.
 DROP TABLE t1;
