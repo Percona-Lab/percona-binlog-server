@@ -118,6 +118,12 @@ include/read_file_to_var.inc
 *** mode with a keyring that does not contain the storage KEKs.
 include/read_file_to_var.inc
 
+*** Generating keyring data file in JSON format.
+
+*** Executing the Binlog Server utility in the 'list' mode
+*** with a keyring that has a record with an invalid key size.
+include/read_file_to_var.inc
+
 *** Dropping the table.
 DROP TABLE t1;
 
