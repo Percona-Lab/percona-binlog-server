@@ -80,12 +80,13 @@ void generate_rotate_event_ex(
 void generate_format_description_event_ex(
     binsrv::events::event_storage &event_buffer,
     const util::semantic_version &server_version, std::uint32_t offset,
-    std::uint32_t server_id, bool enable_checksum_algorithm, bool artificial) {
+    const util::ctime_timestamp &timestamp, std::uint32_t server_id,
+    bool enable_checksum_algorithm, bool artificial) {
   const binsrv::events::generic_post_header<
       binsrv::events::code_type::format_description>
       post_header{
           binsrv::events::default_binlog_version, server_version,
-          artificial ? util::ctime_timestamp{} : util::ctime_timestamp::now(),
+          artificial ? util::ctime_timestamp{} : timestamp,
           binsrv::events::default_common_header_length,
           binsrv::events::reader_context::get_hardcoded_post_header_lengths(
               server_version.get_encoded())};
@@ -110,29 +111,30 @@ void generate_format_description_event_ex(
   // FORMAT_DESCRIPTION events always include a checksum
   const auto generated_event{binsrv::events::event::create_event<
       binsrv::events::code_type::format_description>(
-      offset, util::ctime_timestamp::now(), server_id, flags, post_header, body,
+      offset, timestamp, server_id, flags, post_header, body,
       true /* include_checksum */, event_buffer)};
 }
 [[nodiscard]] binsrv::events::event_view generate_format_description_event(
     binsrv::events::event_storage &event_buffer,
     const binsrv::events::reader_context &context, std::uint32_t offset,
-    std::uint32_t server_id, bool enable_checksum_algorithm, bool artificial) {
+    const util::ctime_timestamp &timestamp, std::uint32_t server_id,
+    bool enable_checksum_algorithm, bool artificial) {
   const util::semantic_version server_version{
       context.get_current_encoded_server_version()};
   // enforcing checksums for all rewritten upcoming events
   generate_format_description_event_ex(event_buffer, server_version, offset,
-                                       server_id, enable_checksum_algorithm,
-                                       artificial);
+                                       timestamp, server_id,
+                                       enable_checksum_algorithm, artificial);
 
   return binsrv::events::event_view{context,
                                     util::const_byte_span{event_buffer}};
 }
 
-[[nodiscard]] binsrv::events::event_view
-generate_previous_gtids_log_event(binsrv::events::event_storage &event_buffer,
-                                  const binsrv::events::reader_context &context,
-                                  std::uint32_t offset, std::uint32_t server_id,
-                                  const binsrv::gtids::gtid_set &gtids) {
+[[nodiscard]] binsrv::events::event_view generate_previous_gtids_log_event(
+    binsrv::events::event_storage &event_buffer,
+    const binsrv::events::reader_context &context, std::uint32_t offset,
+    const util::ctime_timestamp &timestamp, std::uint32_t server_id,
+    const binsrv::gtids::gtid_set &gtids) {
   const binsrv::events::generic_post_header<
       binsrv::events::code_type::previous_gtids_log>
       post_header{};
@@ -142,7 +144,7 @@ generate_previous_gtids_log_event(binsrv::events::event_storage &event_buffer,
   const auto generated_previous_gtids_log_event{
       binsrv::events::event::create_event<
           binsrv::events::code_type::previous_gtids_log>(
-          offset, util::ctime_timestamp::now(), server_id,
+          offset, timestamp, server_id,
           binsrv::events::common_header_flag_set{}, post_header, body, true,
           event_buffer)};
 

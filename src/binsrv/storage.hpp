@@ -83,6 +83,11 @@ public:
 
   [[nodiscard]] gtids::gtid_set get_gtids() const;
 
+  // the range of timestamps of all the events written to the current binlog
+  // file so far (including the ones still kept in the event buffer)
+  [[nodiscard]] util::ctime_timestamp_range
+  get_current_binlog_timestamps() const;
+
   // the last sequence_number written to the current binlog file (the one
   // persisted in the metadata if the binlog file has not been opened yet)
   [[nodiscard]] events::seq_no_t

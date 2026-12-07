@@ -41,6 +41,7 @@
 #include "util/byte_range_fwd.hpp"
 #include "util/byte_span.hpp"
 #include "util/ctime_timestamp.hpp"
+#include "util/ctime_timestamp_range.hpp"
 #include "util/dynamic_byte_buffer_fwd.hpp"
 #include "util/exception_location_helpers.hpp"
 
@@ -113,6 +114,14 @@ storage::get_replication_mode() const noexcept {
 [[nodiscard]] events::composite_binlog_name
 storage::get_current_binlog_name() const {
   return core_->get_current_binlog_name();
+}
+
+[[nodiscard]] util::ctime_timestamp_range
+storage::get_current_binlog_timestamps() const {
+  auto result{core_->get_current_binlog_timestamps()};
+  result.add_range(ready_to_flush_timestamps_);
+  result.add_range(incomplete_transaction_timestamps_);
+  return result;
 }
 
 [[nodiscard]] bool storage::is_binlog_open() const {
