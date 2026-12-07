@@ -62,6 +62,7 @@
 #include "util/byte_span_fwd.hpp"
 #include "util/command_line_helpers.hpp"
 #include "util/ctime_timestamp.hpp"
+#include "util/ctime_timestamp_range.hpp"
 #include "util/exception_location_helpers.hpp"
 
 namespace operations {
@@ -251,7 +252,11 @@ void collector_context::finalize() {
   }
 
   const auto server_id{config_->root().get<"replication">().get<"server_id">()};
-  const auto timestamp{util::ctime_timestamp::now()};
+  // the STOP event gets the timestamp of the latest event in the binlog file
+  // (rather than the current time) so that the binlog file's timestamp range
+  // reflects only the replicated data
+  const auto timestamp{
+      storage_->get_current_binlog_timestamps().get_max_timestamp()};
   binsrv::events::event_storage event_buffer;
   generate_stop_event_ex(
       event_buffer, true /* include checksum */,
@@ -448,10 +453,18 @@ void collector_context::rewrite_and_process_binlog_event(
   // skipping a binlog file without events would leave an empty non-last
   // binlog file in the storage that cannot be served to replicas
 
+  // all the generated events get timestamps derived from the replicated
+  // ones rather than the current time, so that the timestamp range of every
+  // binlog file reflects only the replicated data:
+  // - ROTATE(non-artificial) closing the current binlog file gets the
+  //   timestamp of the latest event in this file
+  // - FORMAT_DESCRIPTION and PREVIOUS_GTIDS_LOG opening a binlog file get the
+  //   timestamp of the first event of the transaction being written to it
   if (context.is_fresh() || (context.is_at_transaction_boundary() &&
                              storage_->get_current_position() >= file_size)) {
     binsrv::events::event_storage event_buffer;
     std::uint32_t offset{0U};
+    const auto opening_timestamp{current_common_header_v.get_timestamp()};
 
     // generating next binlog file name based on base file name from the
     // configuration file <rewrite.base_file_name> and current binlog file
@@ -479,9 +492,11 @@ void collector_context::rewrite_and_process_binlog_event(
     if (!context.is_fresh()) {
       // generate and process ROTATE(non-artificial) event
       offset = static_cast<std::uint32_t>(storage_->get_current_position());
+      const auto closing_timestamp{
+          storage_->get_current_binlog_timestamps().get_max_timestamp()};
       const auto generated_rotate_event_v{generate_rotate_event(
-          event_buffer, context, offset, util::ctime_timestamp::now(),
-          server_id, false /* non-artificial */, binlog_name,
+          event_buffer, context, offset, closing_timestamp, server_id,
+          false /* non-artificial */, binlog_name,
           binsrv::events::magic_binlog_offset)};
       logger_->log(binsrv::log_severity::debug,
                    "rewrite: generated rotate event in the rewrite mode");
@@ -503,9 +518,9 @@ void collector_context::rewrite_and_process_binlog_event(
 
     // generate and process FORMAT_DESCRIPTION event
     const auto generated_format_description_event_v{
-        generate_format_description_event(event_buffer, context, offset,
-                                          server_id, true /* enable checksum */,
-                                          false /* non-artificial */)};
+        generate_format_description_event(
+            event_buffer, context, offset, opening_timestamp, server_id,
+            true /* enable checksum */, false /* non-artificial */)};
     logger_->log(
         binsrv::log_severity::debug,
         "rewrite: generated format description event in the rewrite mode");
@@ -516,7 +531,8 @@ void collector_context::rewrite_and_process_binlog_event(
         generated_format_description_event_v.get_total_size());
     const auto generated_previous_gtids_log_event_v{
         generate_previous_gtids_log_event(event_buffer, context, offset,
-                                          server_id, storage_->get_gtids())};
+                                          opening_timestamp, server_id,
+                                          storage_->get_gtids())};
     logger_->log(
         binsrv::log_severity::debug,
         "rewrite: generated previous gtids log event in the rewrite mode");

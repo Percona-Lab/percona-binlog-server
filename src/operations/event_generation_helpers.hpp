@@ -43,20 +43,24 @@ void generate_rotate_event_ex(
     bool artificial, const binsrv::events::composite_binlog_name &binlog_name,
     std::uint64_t position);
 
+// 'timestamp' is used both for the common header and (unless 'artificial')
+// for the binlog creation timestamp in the post header
 void generate_format_description_event_ex(
     binsrv::events::event_storage &event_buffer,
     const util::semantic_version &server_version, std::uint32_t offset,
-    std::uint32_t server_id, bool enable_checksum_algorithm, bool artificial);
+    const util::ctime_timestamp &timestamp, std::uint32_t server_id,
+    bool enable_checksum_algorithm, bool artificial);
 [[nodiscard]] binsrv::events::event_view generate_format_description_event(
     binsrv::events::event_storage &event_buffer,
     const binsrv::events::reader_context &context, std::uint32_t offset,
-    std::uint32_t server_id, bool enable_checksum_algorithm, bool artificial);
+    const util::ctime_timestamp &timestamp, std::uint32_t server_id,
+    bool enable_checksum_algorithm, bool artificial);
 
-[[nodiscard]] binsrv::events::event_view
-generate_previous_gtids_log_event(binsrv::events::event_storage &event_buffer,
-                                  const binsrv::events::reader_context &context,
-                                  std::uint32_t offset, std::uint32_t server_id,
-                                  const binsrv::gtids::gtid_set &gtids);
+[[nodiscard]] binsrv::events::event_view generate_previous_gtids_log_event(
+    binsrv::events::event_storage &event_buffer,
+    const binsrv::events::reader_context &context, std::uint32_t offset,
+    const util::ctime_timestamp &timestamp, std::uint32_t server_id,
+    const binsrv::gtids::gtid_set &gtids);
 
 // Generates a STOP event at 'offset' with the specified 'timestamp' (like the
 // one MySQL server writes at the end of the current binlog file upon a clean

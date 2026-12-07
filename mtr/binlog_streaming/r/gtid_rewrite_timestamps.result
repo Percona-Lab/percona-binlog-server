@@ -1,0 +1,45 @@
+*** Resetting replication at the very beginning of the test.
+
+*** Generating a configuration file in JSON format for the Binlog
+*** Server utility.
+
+*** Determining binlog file directory from the server.
+
+*** Creating a temporary directory <BINSRV_STORAGE_PATH> for storing
+*** binlog files downloaded via the Binlog Server utility.
+
+*** Generating transactions with fixed timestamps in the past.
+SET TIMESTAMP = UNIX_TIMESTAMP('2001-01-01T00:00:00+00:00');
+CREATE TABLE t1(id INT UNSIGNED NOT NULL AUTO_INCREMENT, payload VARCHAR(2048) NOT NULL DEFAULT '', PRIMARY KEY(id)) ENGINE=InnoDB;
+SET TIMESTAMP = UNIX_TIMESTAMP('2001-01-01T00:01:00+00:00');
+INSERT INTO t1(payload) VALUES(REPEAT('a', 1024));
+SET TIMESTAMP = UNIX_TIMESTAMP('2001-01-02T00:00:00+00:00');
+INSERT INTO t1 VALUES();
+SET TIMESTAMP = DEFAULT;
+
+*** Executing the Binlog Server utility and fetching all events.
+
+*** Executing the Binlog Server utility in the 'list' mode and checking
+*** that the binlog file timestamps match the transaction ones.
+include/read_file_to_var.inc
+
+*** Generating one more transaction with a fixed timestamp in the past.
+SET TIMESTAMP = UNIX_TIMESTAMP('2001-01-03T00:00:00+00:00');
+INSERT INTO t1 VALUES();
+SET TIMESTAMP = DEFAULT;
+
+*** Executing the Binlog Server utility again: the second binlog file
+*** is closed with a STOP event, so the new transaction goes to the
+*** third binlog file.
+include/read_file_to_var.inc
+
+*** Removing the list result file.
+
+*** Dropping the table.
+DROP TABLE t1;
+
+*** Removing the Binlog Server utility storage directory.
+
+*** Removing the Binlog Server utility log file.
+
+*** Removing the Binlog Server utility configuration file.

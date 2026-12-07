@@ -143,6 +143,12 @@ public:
     const std::shared_lock lock{mutex_};
     return get_gtids_unsafe();
   }
+  [[nodiscard]] util::ctime_timestamp_range
+  get_current_binlog_timestamps() const {
+    const std::shared_lock lock{mutex_};
+    return is_empty_unsafe() ? util::ctime_timestamp_range{}
+                             : get_current_binlog_record_unsafe().timestamps;
+  }
   [[nodiscard]] events::seq_no_t get_last_sequence_number() const {
     const std::shared_lock lock{mutex_};
     return is_empty_unsafe()
