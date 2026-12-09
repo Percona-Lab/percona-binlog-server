@@ -2,9 +2,9 @@ name: CMake
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "0.5" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "0.5" ]
 
 env:
   CPP_LANGUAGE_STANDARD_LABEL: cxx23
