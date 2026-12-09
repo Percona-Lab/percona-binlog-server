@@ -145,7 +145,37 @@ install -Dpm 0640 main_config.json \
 
 %changelog
 * Wed Aug 21 2026 Yura Sorokin <yura.sorokin@percona.com> - 0.5.0-1
-- PBS-XX Placeholder.
+- PBS-3 PBS-6 Add a replication source listener in pull mode, with simultaneous storage reads and writes.
+- PBS-8 PBS-10 PBS-32 PBS-33 PBS-34 Add downstream caching_sha2_password authentication, including authentication switching and RSA public key support.
+- PBS-29 Support GTID-based binlog dumps and auto-positioning.
+- PBS-30 Send replication heartbeats during idle blocking dumps.
+- PBS-31 Support TLS for downstream replica connections.
+- PBS-37 Combine binlog_server and minimysql_server into one executable.
+- PBS-41 Add Percona telemetry reporting in pull mode.
+- PBS-42 PBS-53 PBS-54 Support blocking and non-blocking position-based binlog dumps, including from encrypted storage.
+- PBS-55 Treat binlog dumps with a zero server ID as non-blocking.
+- PBS-59 PBS-79 Recover storage objects left by interrupted operations and avoid accessing an empty binlog index.
+- PBS-68 PBS-112 Handle exceptions from malformed event data instead of terminating.
+- PBS-69 Honor configured storage checkpointing settings.
+- PBS-80 PBS-98 Require rewrite mode for GTID-based replication and validate the binlog base name against existing storage.
+- PBS-83 Prevent duplicate binlog writes after a storage write failure.
+- PBS-85 Sync binlog data before updating its metadata.
+- PBS-91 Allow blocking replicas to connect before storage contains events.
+- PBS-99 Send the artificial ROTATE event when a downstream dump reaches an empty binlog.
+- PBS-108 Report keyring errors in list and search operations.
+- PBS-109 PBS-110 Avoid deleting unindexed binlogs with events during startup recovery and recognize leftover metadata.
+- PBS-118 Reduce per-event logging at info level.
+- PBS-120 Reject GTID-based replicas missing transactions purged from storage.
+- PBS-122 Bound telemetry intervals to prevent excessive report writes.
+- PBS-132 Correct maximum timestamps in rewritten binlog metadata.
+- PBS-140 Avoid a stack overflow when parsing long SET statements.
+- PBS-142 Prevent the listener from revealing the configured username during authentication.
+- PBS-150 Discard incomplete transactions after a source disconnect in rewrite mode.
+- PBS-153 Restrict listener TLS protocols to TLS 1.2 and 1.3.
+- PBS-155 Disable sub-millisecond heartbeat requests to prevent a busy loop.
+- PBS-160 Fix the sample AES-256-GCM keyring key length.
+- PBS-165 Avoid appending transactions after a closing ROTATE event following an interrupted rotation.
+- PBS-180 Preserve transaction dependencies when reconnecting to a source with a different commit order.
 
 * Wed Aug 19 2026 Yura Sorokin <yura.sorokin@percona.com> - 0.4.1-1
 - PBS-21 Implement fixing recovery logic during storage initialization.
