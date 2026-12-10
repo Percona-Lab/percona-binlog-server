@@ -32,7 +32,7 @@ percona-binlog-server (0.5.0-1) unstable; urgency=low
   * PBS-165 Avoid appending transactions after a closing ROTATE event following an interrupted rotation.
   * PBS-180 Preserve transaction dependencies when reconnecting to a source with a different commit order.
 
- -- Yura Sorokin <yura.sorokin@percona.com>  Fri, 21 Aug 2026 17:46:21 +0200
+ -- Yura Sorokin <yura.sorokin@percona.com>  Wed, 09 Dec 2026 23:24:12 +0100
 
 percona-binlog-server (0.4.1-1) unstable; urgency=low
 

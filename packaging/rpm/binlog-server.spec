@@ -144,7 +144,7 @@ install -Dpm 0640 main_config.json \
 %{_bindir}/binlog_server-debug
 
 %changelog
-* Wed Aug 21 2026 Yura Sorokin <yura.sorokin@percona.com> - 0.5.0-1
+* Wed Dec 09 2026 Yura Sorokin <yura.sorokin@percona.com> - 0.5.0-1
 - PBS-3 PBS-6 Add a replication source listener in pull mode, with simultaneous storage reads and writes.
 - PBS-8 PBS-10 PBS-32 PBS-33 PBS-34 Add downstream caching_sha2_password authentication, including authentication switching and RSA public key support.
 - PBS-29 Support GTID-based binlog dumps and auto-positioning.
