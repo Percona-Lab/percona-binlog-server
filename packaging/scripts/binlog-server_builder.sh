@@ -9,7 +9,7 @@ AWS_SDK_UPSTREAM=https://github.com/aws/aws-sdk-cpp.git
 
 CURDIR=$(pwd)
 WORKDIR=
-REPO=https://github.com/Percona-Lab/percona-binlog-server
+REPO=https://github.com/percona/percona-binlog-server
 BRANCH=main
 VERSION=1.0.0
 RPM_RELEASE=1
