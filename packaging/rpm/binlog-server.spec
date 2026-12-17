@@ -30,7 +30,7 @@ Release:        %{release}
 Summary:        Percona Binary Log Server
 
 License:        GPLv2
-URL:            https://github.com/Percona-Lab/percona-binlog-server
+URL:            https://github.com/percona/percona-binlog-server
 Source0:        %{name}-%{version}.tar.gz
 Source1:        boost-%{boost_version}.tar.gz
 Source2:        aws-sdk-cpp-%{aws_sdk_version}.tar.gz

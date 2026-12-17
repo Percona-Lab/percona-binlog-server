@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: percona-binlog-server
 Upstream-Contact: Percona Development Team <info@percona.com>
-Source: https://github.com/Percona-Lab/percona-binlog-server
+Source: https://github.com/percona/percona-binlog-server
 
 Files: *
 Copyright: 2023-2026 Percona and/or its affiliates

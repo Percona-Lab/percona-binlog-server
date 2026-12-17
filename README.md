@@ -33,7 +33,7 @@ Every next step will assume that we are currently inside the `ws` directory unle
 ##### Getting the build scripts and the source code
 
 ```bash
-git clone https://github.com/Percona-Lab/percona-binlog-server.git
+git clone https://github.com/percona/percona-binlog-server.git
 ```
 
 ##### Defining environment variables affecting build configurations
