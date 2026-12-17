@@ -1,0 +1,132 @@
+# Checks that the 'list', 'search_by_timestamp' and 'search_by_gtid_set'
+# operations do not change the storage metadata when the configuration
+# enables encryption for a storage created without it, and that the next
+# 'fetch' still records the encryption format.
+
+--source ../include/have_binsrv.inc
+
+--source ../include/v80_v84_compatibility_defines.inc
+
+# in case of --repeat=N, we need to start from a fresh binary log to make
+# this test deterministic
+--echo *** Resetting replication at the very beginning of the test.
+--disable_query_log
+eval $stmt_reset_binary_logs_and_gtids;
+--enable_query_log
+
+# identifying backend storage type ('file' or 's3')
+--source ../include/identify_storage_backend.inc
+
+# generating keyring data file
+--let $binsrv_keyring_data_file_path = $MYSQL_TMP_DIR/keyring_data.json
+--source ../include/generate_keyring_data_file.inc
+
+# identifying utility replication mode
+--let $binsrv_replication_mode = `SELECT IF(@@global.gtid_mode = 'ON', 'gtid', 'position')`
+
+# creating data directory, configuration file, etc. (no encryption)
+--let $binsrv_connect_timeout = 20
+--let $binsrv_read_timeout = 60
+--let $binsrv_idle_time = 10
+--let $binsrv_verify_checksum = TRUE
+# in 'gtid' replication mode the utility always operates in 'rewrite' mode
+if ($binsrv_replication_mode == gtid)
+{
+  --let $binsrv_rewrite_file_size = 1K
+}
+--source ../include/set_up_binsrv_environment.inc
+
+--echo
+--echo *** Creating a simple table and filling it with some data.
+CREATE TABLE t1(id INT UNSIGNED NOT NULL AUTO_INCREMENT, PRIMARY KEY(id)) ENGINE=InnoDB;
+INSERT INTO t1 VALUES(DEFAULT);
+FLUSH BINARY LOGS;
+INSERT INTO t1 VALUES(DEFAULT);
+
+--echo
+--echo *** Executing the Binlog Server utility to create an unencrypted
+--echo *** storage.
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+--echo
+--echo *** Saving a copy of the storage metadata.
+--let $saved_metadata_path = $MYSQL_TMP_DIR/saved_metadata.json
+--let $storage_object = $binsrv_storage_path/metadata.json
+--let $local_file = $saved_metadata_path
+--source ../include/download_storage_object.inc
+
+--let $read_from_file = $saved_metadata_path
+--source include/read_file_to_var.inc
+--assert(`SELECT JSON_EXTRACT('$result', '$.encryption') IS NULL OR JSON_TYPE(JSON_EXTRACT('$result', '$.encryption')) = 'NULL'`)
+
+--echo
+--echo *** Enabling encryption in the configuration file.
+--let $binsrv_encryption_cipher = AES-256-CTR
+--let $binsrv_encryption_kek_id = alpha16
+--source ../include/generate_binsrv_config.inc
+
+--let $query_result_path = $MYSQL_TMP_DIR/query_result.json
+
+--echo
+--echo *** Executing the Binlog Server utility in the 'list' mode.
+--exec $BINSRV list $binsrv_config_file_path > $query_result_path
+
+--echo
+--echo *** Executing the Binlog Server utility in the 'search_by_timestamp'
+--echo *** mode.
+--exec $BINSRV search_by_timestamp $binsrv_config_file_path 2100-01-01T00:00:00 > $query_result_path
+
+--echo
+--echo *** Executing the Binlog Server utility in the 'search_by_gtid_set'
+--echo *** mode.
+# in 'position' replication mode the operation fails, but only after it has
+# opened the storage
+if ($binsrv_replication_mode == position)
+{
+  --error 1
+  --exec $BINSRV search_by_gtid_set $binsrv_config_file_path "" > $query_result_path
+  --let $read_from_file = $query_result_path
+  --source include/read_file_to_var.inc
+  --assert(`SELECT JSON_EXTRACT('$result', '$.message') = 'GTID set search is not supported in storages created in position-based replication mode'`)
+}
+if ($binsrv_replication_mode == gtid)
+{
+  --exec $BINSRV search_by_gtid_set $binsrv_config_file_path "" > $query_result_path
+  --let $read_from_file = $query_result_path
+  --source include/read_file_to_var.inc
+  --assert(`SELECT JSON_EXTRACT('$result', '$.status') = 'success'`)
+}
+--remove_file $query_result_path
+
+--echo
+--echo *** Checking that the storage metadata did not change.
+--let $local_file = $saved_metadata_path
+--let $storage_object = $binsrv_storage_path/metadata.json
+--source ../include/diff_with_storage_object.inc
+--remove_file $saved_metadata_path
+
+--echo
+--echo *** Executing the Binlog Server utility in the 'fetch' mode with
+--echo *** encryption enabled.
+INSERT INTO t1 VALUES(DEFAULT);
+--exec $BINSRV fetch $binsrv_config_file_path > /dev/null
+
+--echo
+--echo *** Checking that the storage metadata now records the encryption
+--echo *** format.
+--let $updated_metadata_path = $MYSQL_TMP_DIR/updated_metadata.json
+--let $storage_object = $binsrv_storage_path/metadata.json
+--let $local_file = $updated_metadata_path
+--source ../include/download_storage_object.inc
+--let $read_from_file = $updated_metadata_path
+--source include/read_file_to_var.inc
+--assert(`SELECT JSON_UNQUOTE(JSON_EXTRACT('$result', '$.encryption')) = 'generic'`)
+--remove_file $updated_metadata_path
+
+--echo
+--echo *** Dropping the table.
+DROP TABLE t1;
+
+# cleaning up
+--source ../include/tear_down_binsrv_environment.inc
+--source ../include/delete_keyring_data_file.inc

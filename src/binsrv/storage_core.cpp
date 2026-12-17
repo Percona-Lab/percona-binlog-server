@@ -172,8 +172,10 @@ storage_core::storage_core(basic_logger_ptr logger, const main_config &config,
   validate_metadata(replication_mode, encryption_format);
   // in case when storage metadata file is present and did not have encryption
   // format specified, but it is set in the configuration file, we need to
-  // update storage metadata
-  if (!encryption_format_.has_value() && encryption_format.has_value()) {
+  // update storage metadata; the querying_only mode never modifies the
+  // storage, so in that mode the format recorded in the metadata is kept
+  if (construction_mode_ != storage_construction_mode_type::querying_only &&
+      !encryption_format_.has_value() && encryption_format.has_value()) {
     encryption_format_ = encryption_format;
     save_metadata();
   }
