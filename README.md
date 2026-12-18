@@ -754,7 +754,7 @@ Keyring JSON file should represent a top-level JSON object with the following ke
 
 Make sure that the mode of the `cipher` is one of the `ECB`, `CBC`, `CTR`, or `GCM`. Also, make sure that the key size identified from the cipher name matches the actual `data_hex` length (for instance, for `AES-256-GCM`, the key length should be `256` bits, meaning `32` bytes, meaning `64` hexadecimal characters).
 The whole keyring file is validated when it is loaded: if any record is invalid (unsupported cipher, key size not matching the cipher, duplicate `id`), the keyring cannot be used at all, even if the invalid record is not the one referenced by `<storage.encryption.kek_id>` or by the existing encrypted binlog files. This makes mistakes (for instance, during key rotation) visible immediately rather than when the broken key is needed later.
-As for the `algoritm` part of the cipher name, PBS has been tested with `AES`, `AREA`, and `CAMELLIA`. However, other algorithms be supported as well.
+As for the `algorithm` part of the cipher name, PBS has been tested with `AES`, `ARIA`, and `CAMELLIA`. However, other algorithms can be supported as well.
 
 #### \<telemetry\> optional section
 This optional section controls Percona telemetry reporting. When the section is omitted, telemetry is enabled. Telemetry is only produced in `pull` mode, which is the long-running one; the other modes never write telemetry. A write failure (for example, a missing or non-writable directory) is logged as a warning and never affects replication.
