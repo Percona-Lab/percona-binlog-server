@@ -164,7 +164,7 @@ where
 
 ### Operation modes
 
-Percona Binary Log Server utility can operate in five modes:
+Percona Binary Log Server utility can operate in seven modes:
 - 'version'
 - 'list'
 - 'search_by_timestamp'
@@ -254,7 +254,7 @@ Unlike the `search_by_timestamp` and `search_by_gtid_set` subcommands, instead o
 
 #### 'search_by_timestamp' operation mode
 
-In this mode the utility requires one additional command line parameter `<iso_timestamp>` and will print to the standard output the list of binlog files stored in the Binary Log Server data directory that have at least one event whose timestamp is less or equal to the provided `<iso_timestamp>`.
+In this mode the utility requires one additional command line parameter `<timestamp>` and will print to the standard output the list of binlog files stored in the Binary Log Server data directory that have at least one event whose timestamp is less or equal to the provided `<timestamp>`.
 Along with the file name the output will also return its current size in bytes, timestamps, URI and optional initial / added GTIDs (when the replication is configured to use GTID mode).
 For instance,
 ```bash
@@ -304,7 +304,7 @@ In this mode the utility requires one additional command line parameter `<gtid_s
 Along with the file name the output will also return its current size in bytes, timestamps, URI and optional initial / added GTIDs.
 For instance,
 ```bash
-./binlog_server search_by_timestamp config.json 11111111-aaaa-1111-aaaa-111111111111:10-20
+./binlog_server search_by_gtid_set config.json 11111111-aaaa-1111-aaaa-111111111111:10-20
 ```
 may print
 ```json
@@ -325,7 +325,7 @@ may print
 ```
 whereas
 ```bash
-./binlog_server search_by_timestamp config.json 11111111-aaaa-1111-aaaa-111111111111:100000-100001:200000-200001
+./binlog_server search_by_gtid_set config.json 11111111-aaaa-1111-aaaa-111111111111:100000-100001:200000-200001
 ```
 may print
 ```json
@@ -339,7 +339,7 @@ may print
       "min_timestamp": "2026-02-09T17:22:01",
       "max_timestamp": "2026-02-09T17:22:08",
       "previous_gtids": "",
-      "added_gtids": "11111111-aaaa-1111-aaaa-111111111111:1-123456",
+      "added_gtids": "11111111-aaaa-1111-aaaa-111111111111:1-123456"
     },
     {
       "name": "binlog.000002",
@@ -413,7 +413,7 @@ The utility will return
       "min_timestamp": "2026-02-09T17:22:01",
       "max_timestamp": "2026-02-09T17:22:08",
       "previous_gtids": "",
-      "added_gtids": "11111111-aaaa-1111-aaaa-111111111111:1-123456",
+      "added_gtids": "11111111-aaaa-1111-aaaa-111111111111:1-123456"
     },
     {
       "name": "binlog.000002",
@@ -437,6 +437,7 @@ If an error occurs,
 ```
 The `<reason>` may be one of the following (but not limited to):
 - `binlog composite name is too short`
+- `cannot purge: binlog storage is empty`
 - `cannot purge: target binlog name has a different base name than the binlog records in the storage`
 - `cannot purge: target binlog name is not present in the storage`
 - `cannot purge: target is the current tail binlog file; at least one binlog file must remain in the storage to preserve the resume position`
@@ -454,7 +455,7 @@ For instance,
       "min_timestamp": "2026-02-09T17:22:01",
       "max_timestamp": "2026-02-09T17:22:08",
       "previous_gtids": "",
-      "added_gtids": "11111111-aaaa-1111-aaaa-111111111111:1-123456",
+      "added_gtids": "11111111-aaaa-1111-aaaa-111111111111:1-123456"
     },
     {
       "name": "binlog.000002",
@@ -552,7 +553,11 @@ The Percona Binary Log Server configuration file has the following format.
     }
   },
   "telemetry": {
-    "enabled": true
+    "enabled": true,
+    "path": "/usr/local/percona/telemetry/pbs",
+    "grace_interval": "5m",
+    "scrape_interval": "1d",
+    "history_keep_interval": "7d"
   }
 }
 ```
@@ -563,7 +568,7 @@ This mandatory section identifies the Percona Binary Log Server instance and poi
 
 #### \<logger\> section
 - `<logger.level>` sets the minimum severity of the log messages that user want to appear in the log output, can be one of the `trace` / `debug` / `info` / `warning` / `error` / `fatal`  (explained below).
-- `<logger.file>` can be either a path to a file on a local filesytem to which all log messages will be written or an empty string `""` meaning that all the output will be made to console (`STDOUT`).
+- `<logger.file>` can be either a path to a file on a local filesystem to which all log messages will be written or an empty string `""` meaning that all the output will be made to console (`STDOUT`).
 
 ##### Logger message severity levels
 
@@ -599,7 +604,7 @@ Note: you should specify either `<connection.host>` / `<connection.port>` pair o
 - `<connection.ssl.cipher>` (optional) - specifies the list of permissible ciphers for connection encryption ([--ssl-cipher](https://dev.mysql.com/doc/refman/8.4/en/connection-options.html#option_general_ssl-cipher) `mysql` utility command line option).
 
 #### \<connection.tls\> optional section
-- `<connection.tls.ca>` (optional) - specifies the list of permissible TLSv1.3 cipher suites for encrypted connections ([--tls-ciphersuites](https://dev.mysql.com/doc/refman/8.4/en/connection-options.html#option_general_tls-ciphersuites) `mysql` utility command line option).
+- `<connection.tls.ciphersuites>` (optional) - specifies the list of permissible TLSv1.3 cipher suites for encrypted connections ([--tls-ciphersuites](https://dev.mysql.com/doc/refman/8.4/en/connection-options.html#option_general_tls-ciphersuites) `mysql` utility command line option).
 - `<connection.tls.version>` (optional) - specifies the list of permissible TLS protocols for encrypted connections ([--tls-version](https://dev.mysql.com/doc/refman/8.4/en/connection-options.html#option_general_tls-version) `mysql` utility command line option).
 
 #### \<replication\> section
@@ -609,24 +614,24 @@ Note: you should specify either `<connection.host>` / `<connection.port>` pair o
 - `<replication.mode>` - the replication mode, can be either `position` for position-based replication or `gtid` for GTID-based replication. `gtid` mode requires the `<replication.rewrite>` section to be present.
 
 #### \<replication.rewrite\> section
-This section must be present when `<replication.mode>` is set to `gtid` and must be absent when it is set to `position`. In this mode the utility will not split binlog events the same way as they were on the original MySQL server. Instead, it will generate its own binlog file name sequence (based on the `<replication.rewrite.base_file_name>`) and will change to a new binary log file when the size of the previous one riches the specified value (`<replication.rewrite.file_size>`). In addition, every run of the utility starts a new binary log file (see [Resuming previous operation](#resuming-previous-operation)). Also, please notice that currently the utility can properly operate in 'rewrite' mode only when all binlog events received from the MySQL server have checksums (were generated on a server that had '@@global.binlog_checksum' set to 'CRC32').
+This section must be present when `<replication.mode>` is set to `gtid` and must be absent when it is set to `position`. In this mode the utility will not split binlog events the same way as they were on the original MySQL server. Instead, it will generate its own binlog file name sequence (based on the `<replication.rewrite.base_file_name>`) and will change to a new binary log file when the size of the previous one reaches the specified value (`<replication.rewrite.file_size>`). In addition, every run of the utility starts a new binary log file (see [Resuming previous operation](#resuming-previous-operation)). Also, please notice that currently the utility can properly operate in 'rewrite' mode only when all binlog events received from the MySQL server have checksums (were generated on a server that had '@@global.binlog_checksum' set to 'CRC32').
 - `<replication.rewrite.base_file_name>` - the base name of the generated binlog file names in the "rewrite" mode. E.g. `rewritten_binlog` will cause `rewritten_binlog.000001`, `rewritten_binlog.000002`, etc. file names to be generated. When the storage is not empty, this value must match the base name of the binlog files already present in it (otherwise the utility will refuse to operate on this storage). E.g. when continuing to use a storage created in `gtid` mode by an older version of the utility that did not require the "rewrite" mode, this parameter must be set to the base name of the binlog files from the original MySQL server (like `binlog`).
 - `<replication.rewrite.file_size>` - the maximum individual binlog file size after reaching which the utility will switch to a new one (a binlog file may also be smaller, as every run of the utility starts a new one, see [Resuming previous operation](#resuming-previous-operation)). The value is expected to be a string containing an integer followed by an optional suffix 'K' / 'M' / 'G' / 'T' / 'P', e.g. /\d+\[KMGTP\]?/. The minimal allowed value of this parameter is `1024` bytes.
 
 #### \<replication_source\> section
-This section configures the built-in MySQL-compatible listener the utility exposes in `pull` mode so that downstream replicas can dump binary log events from it (the utility acts as a replication source).
+This mandatory section configures the built-in MySQL-compatible listener the utility exposes in `pull` mode so that downstream replicas can dump binary log events from it (the utility acts as a replication source). Although the listener is started only in `pull` mode, this section must be present and valid in every mode that reads the configuration file.
 
 Two kinds of client are supported today:
 - `mysqlbinlog --read-from-remote-server` in both one-shot and `--stop-never` modes. Just like MySQL Server, the utility closes the connection at the end of the last binary log file (non-blocking dump) when `COM_BINLOG_DUMP` has the `BINLOG_DUMP_NON_BLOCK` flag set or carries server id `0` (e.g. `mysqlbinlog --stop-never --connection-server-id=0`). The server id sent by the client is never used to filter events: filtering by server id (`mysqlbinlog --server-id=N`) is done on the client side.
 - A real MySQL server configured as a position-based replica via `CHANGE REPLICATION SOURCE TO ... SOURCE_AUTO_POSITION=0, SOURCE_LOG_FILE=..., SOURCE_LOG_POS=...` followed by `START REPLICA`. The listener answers the SQL statements a real replica's I/O thread issues before `COM_BINLOG_DUMP` (clock-skew probe, server id / uuid / gtid-mode queries, heartbeat negotiation, checksum negotiation, replica uuid, `COM_REGISTER_SLAVE`) using the values from `<replication_source.server_id>`, `<replication_source.server_uuid>` and the actual mode of the backing storage. GTID-based replicas (`SOURCE_AUTO_POSITION=1`) are not supported yet.
 
-- `<replication_source.port>` - the TCP port on which the utility listens for incoming replica connections.
+- `<replication_source.port>` - the TCP port on which the utility listens for incoming replica connections (must be greater than `0`).
 - `<replication_source.server_id>` - the server ID the listener returns for `SELECT @@GLOBAL.SERVER_ID` to downstream MySQL replicas. Independent from `<replication.server_id>` so the utility can present different identities to the upstream source and to the downstream replicas. Downstream replicas abort their I/O thread on loop detection if this value matches their own `server-id`, so pick a value distinct from every downstream.
-- `<replication_source.server_uuid>` - the UUID the listener returns for `SELECT @@GLOBAL.SERVER_UUID` to downstream MySQL replicas. Must be in the canonical 8-4-4-4-12 lowercase hex form (e.g. `00000000-0000-0000-0000-00000000008e`); other shapes are rejected at configuration load time. Must not collide with any downstream replica's own `@@GLOBAL.SERVER_UUID` for the same anti-loop reason as `<replication_source.server_id>`. The value the listener reports for `SELECT @@GLOBAL.GTID_MODE` is not configured here - it is derived from the actual mode of the backing storage (`OFF` for a position-mode storage, `ON` for a gtid-mode storage), so operators cannot accidentally advertise a mode the storage cannot serve.
-- `<replication_source.read_timeout>` - the number of seconds the utility will wait to read data from a connected replica before treating the connection as timed out.
-- `<replication_source.write_timeout>` - the number of seconds the utility will wait to write data to a connected replica before treating the connection as timed out.
+- `<replication_source.server_uuid>` - the UUID the listener returns for `SELECT @@GLOBAL.SERVER_UUID` to downstream MySQL replicas. Must be in the canonical 8-4-4-4-12 hex form (e.g. `00000000-0000-0000-0000-00000000008e`); other shapes are rejected at configuration load time. Must not collide with any downstream replica's own `@@GLOBAL.SERVER_UUID` for the same anti-loop reason as `<replication_source.server_id>`. The value the listener reports for `SELECT @@GLOBAL.GTID_MODE` is not configured here - it is derived from the actual mode of the backing storage (`OFF` for a position-mode storage, `ON` for a gtid-mode storage), so operators cannot accidentally advertise a mode the storage cannot serve.
+- `<replication_source.read_timeout>` - the number of seconds the utility will wait to read data from a connected replica before treating the connection as timed out (must be greater than `0`).
+- `<replication_source.write_timeout>` - the number of seconds the utility will wait to write data to a connected replica before treating the connection as timed out (must be greater than `0`).
 - `<replication_source.require_secure_transport>` - when `true`, the listener requires secure transport and `<replication_source.ssl>` must be present. Its `cert` and `key` values must not be empty. When `false`, the SSL section is not required.
-- `<replication_source.auth_rsa_private_key>` (optional) - the path to a PEM file with the RSA private key used by the `caching_sha2_password` full authentication: replicas connecting over an unencrypted connection send their password encrypted with the corresponding RSA public key (e.g. specified via the `--server-public-key-path` mysql client option or the `SOURCE_PUBLIC_KEY_PATH` option of the `CHANGE REPLICATION SOURCE TO` statement). If not specified, full authentication is not available and such replicas are denied access. Alternatively, replicas may request the public key from the listener (e.g. via the `--get-server-public-key` mysql client option or the `GET_SOURCE_PUBLIC_KEY = 1` option of the `CHANGE REPLICATION SOURCE TO` statement) - in this case the public component is extracted from the configured RSA private key and sent to the replica in PEM format. Please notice that over an unencrypted connection the received public key cannot be verified by the replica, so providing it locally is the more secure option.
+- `<replication_source.auth_rsa_private_key>` (optional) - the path to a PEM file with the RSA private key used by the `caching_sha2_password` full authentication: replicas connecting over an unencrypted connection send their password encrypted with the corresponding RSA public key (e.g. specified via the `--server-public-key-path` mysql client option or the `SOURCE_PUBLIC_KEY_PATH` option of the `CHANGE REPLICATION SOURCE TO` statement). If not specified, full authentication is not available and such replicas are denied access. When `<replication_source.require_secure_transport>` is `false`, this value, if present, must not be an empty string. Alternatively, replicas may request the public key from the listener (e.g. via the `--get-server-public-key` mysql client option or the `GET_SOURCE_PUBLIC_KEY = 1` option of the `CHANGE REPLICATION SOURCE TO` statement) - in this case the public component is extracted from the configured RSA private key and sent to the replica in PEM format. Please notice that over an unencrypted connection the received public key cannot be verified by the replica, so providing it locally is the more secure option.
 
 #### \<replication_source.ssl\> section
 TLS certificate configuration for the built-in listener. Required when `<replication_source.require_secure_transport>` is `true`.
@@ -640,8 +645,8 @@ Credentials the built-in listener accepts from downstream replicas.
 - `<replication_source.authentication.plugin>` - the client authentication plugin the listener advertises. Only `caching_sha2_password` is supported today; other values are rejected at configuration load time.
 
 #### \<keyring\> section
-If this an optional section that specifies keyring configuration parameters. It must be present if the storage has at least one encrypted binlog file.
-- `<keyring.uri>` - specifies location of the keyring JSON data file (currently only 'file://' scheme is supported meaning that the file should be taken from the local file sytem from the path specified in this URI, e.g. `file:///var/lib/pbs/keyring/keyring_data.json`).
+This is an optional section that specifies keyring configuration parameters. It must be present if the storage has at least one encrypted binlog file.
+- `<keyring.uri>` - specifies location of the keyring JSON data file (currently only 'file://' scheme is supported meaning that the file should be taken from the local file system from the path specified in this URI, e.g. `file:///var/lib/pbs/keyring/keyring_data.json`).
 
 #### \<storage\> section
 - `<storage.backend>` - the type of the storage where the received binary logs should be stored:
@@ -653,14 +658,14 @@ If this an optional section that specifies keyring configuration parameters. It 
   - 'no suffix' (e.g. "42") means no multiplier, the size will be interpreted in bytes ('42 * 1' bytes)
   - 'K' (e.g. "42K") means '2^10' multiplier ('42 * 1024' bytes)
   - 'M' (e.g. "42M") means '2^20' multiplier ('42 * 1048576' bytes)
-  - 'G' (e.g. "42G") means '2^30' multiplier ('42 * 2^20' bytes)
+  - 'G' (e.g. "42G") means '2^30' multiplier ('42 * 2^30' bytes)
   - 'T' (e.g. "42T") means '2^40' multiplier ('42 * 2^40' bytes)
   - 'P' (e.g. "42P") means '2^50' multiplier ('42 * 2^50' bytes)
 - `<storage.checkpoint_interval>` (optional) - specifies time interval after achieving which backend storage should flush its internal buffers and write received binlog data permanently. If not set or set to zero, checkpointing by time interval will be disabled. The value is expected to be a string containing an integer followed by an optional suffix 's' / 'm' / 'h' / 'd' , e.g. /\d+\[smhd\]?/:
   - 'no suffix' (e.g. "42")  or 's' (e.g. "42s") means seconds
   - 'm' (e.g. "42m") means minutes ('42 * 60' seconds)
   - 'h' (e.g. "42h") means hours ('42 * 60 * 60' seconds)
-  - 'd' (e.g. "42d") means days ('42 * 60 * 60 *24' seconds)
+  - 'd' (e.g. "42d") means days ('42 * 60 * 60 * 24' seconds)
 
 ##### Storage consistency checks
 
@@ -706,7 +711,7 @@ Note: your `<secret_access_key>` along with alphanumeric characters (`[a-zA-Z0-9
 In case of `S3`-compatible service with custom endpoint, the URIs must have the following format.
 `http[s]://[<access_key_id>:<secret_access_key>@]<host>[:<port>]/<bucket_name>/<path>`, where:
 - `<host>` - either a host name or an IP address of an `S3`-compatible server,
-- `<port>` - the port of an `S3`-compatible server to connect to (optional, if omitted, it will be either 80 or 443, depending of the URI scheme: HTTP or HTTPS).
+- `<port>` - the port of an `S3`-compatible server to connect to (optional, if omitted, it will be either 80 or 443, depending on the URI scheme: HTTP or HTTPS).
 Please notice that in this case `<bucket_name>` must be specified as the very first segment of the URI path.
 
 For example:
@@ -717,13 +722,13 @@ For example:
 - `https://key_id:secret@192.168.0.100:9000/binsrv-bucket/vault` - `key_id` will be used as `AWS_ACCESS_KEY_ID`, `secret` will be used as `AWS_SECRET_ACCESS_KEY`, `binsrv-bucket` will be the name of the bucket, `/vault` will be the virtual directory, `192.168.0.100:9000` will be the custom endpoint of the `S3`-compatible server, the connection will be established via secure HTTPS protocol.
 
 ##### Checkpointing on S3
-Please note that S3 API does not provide a way to append a portion of data to an existing object. Currently, in our S3 storage backend "append" operations are implemented as complete object overwrites meaning data re-uploads. Practically, if your typical binlog file size is '1G' and you set `<storage.checkpoint_size>` to '256M', you will upload '256M + 512M + 768M + 1024M = 2560M' (about 2.5 times more then your binlog file size in this example). So, keep balance between the value of this parameter and your typical binlog size. Similar concerns can be raised regarding enabling `<storage.checkpoint_interval>`.
+Please note that S3 API does not provide a way to append a portion of data to an existing object. Currently, in our S3 storage backend "append" operations are implemented as complete object overwrites meaning data re-uploads. Practically, if your typical binlog file size is '1G' and you set `<storage.checkpoint_size>` to '256M', you will upload '256M + 512M + 768M + 1024M = 2560M' (about 2.5 times more than your binlog file size in this example). So, keep balance between the value of this parameter and your typical binlog size. Similar concerns can be raised regarding enabling `<storage.checkpoint_interval>`.
 
 #### \<storage.encryption\> section
 If this section is present, then all the binlog data files will be encrypted before written to the storage.
 - `<storage.encryption.format>` - specifies the encryption format (currently only `generic` is supported).
 - `<storage.encryption.kek_id>` - specifies the ID of the key that must be used as a key-encryption-key (KEK). This ID must be present in the keyring.
-- `<storage.encryption.cipher>` - specifies the data-encryption cipher name used binlog data file encryption (e.g. `AES-256-CTR`). The cipher name specified here must be in `CTR` mode.
+- `<storage.encryption.cipher>` - specifies the data-encryption cipher name used for binlog data file encryption (e.g. `AES-256-CTR`). The cipher name specified here must be in `CTR` mode.
 
 Please also notice that not all combinations of the `cipher` and KEK identified by `kek_id` are supported. For instance, if the cipher from the keyring record identified by `kek_id` is either `AES-NNN-ECB` or `AES-NNN-CBC`, then they can encrypt only file keys with lengths that are a multiple of `16` bytes. In other words, in this case it is OK for `<storage.encryption.cipher>` to be `XXX-128-CTR` or `XXX-256-CTR`, but not OK to be `XXX-192-CTR`.
 
@@ -749,7 +754,7 @@ Keyring JSON file should represent a top-level JSON object with the following ke
 - `version` - currently should always be equal to `1`.
 - `keys` - should be an array of objects with the following keys
   - `id` - a unique string identifier of the key in the keyring.
-  - `cipher` - the name of the symmetric cypher which should be used with this key (e.g `AES-256-GCM`).
+  - `cipher` - the name of the symmetric cipher which should be used with this key (e.g `AES-256-GCM`).
   - `data_hex` - key bytes in hex format (typically `16`, `24`, or `32` bytes, meaning `32`, `48`, or `64` characters)
 
 Make sure that the mode of the `cipher` is one of the `ECB`, `CBC`, `CTR`, or `GCM`. Also, make sure that the key size identified from the cipher name matches the actual `data_hex` length (for instance, for `AES-256-GCM`, the key length should be `256` bits, meaning `32` bytes, meaning `64` hexadecimal characters).
@@ -758,9 +763,15 @@ As for the `algorithm` part of the cipher name, PBS has been tested with `AES`, 
 
 #### \<telemetry\> optional section
 This optional section controls Percona telemetry reporting. When the section is omitted, telemetry is enabled. Telemetry is only produced in `pull` mode, which is the long-running one; the other modes never write telemetry. A write failure (for example, a missing or non-writable directory) is logged as a warning and never affects replication.
-- `<telemetry.enabled>` - whether telemetry is produced (default `true`). Set to `false` to disable it.
+- `<telemetry.enabled>` (optional) - whether telemetry is produced (default `true`). Set to `false` to disable it.
+- `<telemetry.path>` (optional) - the directory where telemetry reports are written (default `/usr/local/percona/telemetry/pbs`).
+- `<telemetry.grace_interval>` (optional) - the delay between the start of the `pull` mode and the first report (default `5m`, permitted range `20s` .. `2d`).
+- `<telemetry.scrape_interval>` (optional) - the interval between consecutive reports (default `1d`, permitted range `10s` .. `7d`).
+- `<telemetry.history_keep_interval>` (optional) - how long reports written by this process are kept in `<telemetry.path>` before being removed (default `7d`, permitted range `1m` .. `7d`). Reports left in this directory by other processes are removed after `7d` regardless of this setting.
 
-Each report is a small JSON file containing the two mandatory fields `db_instance_id` (the stable instance identifier from `<instance.local_settings_path>`) and `pillar_version` (the PBS version), plus `uptime` (the number of whole seconds since PBS started).
+The interval values use the same format as `<storage.checkpoint_interval>` (an integer followed by an optional suffix 's' / 'm' / 'h' / 'd'). A value outside of its permitted range is clamped to the nearest bound.
+
+Each report is a small JSON file containing the two mandatory fields `db_instance_id` (the stable instance identifier from `<instance.local_settings_path>`) and `pillar_version` (the PBS version), plus `uptime` (the number of whole seconds since PBS started, serialized as a JSON string).
 
 ### Resuming previous operation
 
